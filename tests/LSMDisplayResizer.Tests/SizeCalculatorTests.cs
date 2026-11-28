@@ -216,6 +216,26 @@ public class SizeCalculatorTests
     }
 
     [Fact]
+    public void FitKeepingAspect_OversizedRestoredWindow_KeepsShape()
+    {
+        // Claude mit Notebook-Größe auf der Dell-Hälfte wiederhergestellt: 2275×1355 ab (348, 27) auf 1720×1392
+        var work = new Rectangle(0, 0, 1720, 1392);
+        var result = SizeCalculator.FitKeepingAspect(new Rectangle(348, 27, 2275, 1355), work);
+
+        Assert.Equal(1720, result.Width);
+        Assert.Equal(2275.0 / 1355, (double)result.Width / result.Height, 2);
+        Assert.True(work.Contains(result), $"{result} liegt nicht in {work}");
+    }
+
+    [Fact]
+    public void FitKeepingAspect_FittingWindow_KeepsSize()
+    {
+        var result = SizeCalculator.FitKeepingAspect(new Rectangle(1500, 900, 800, 600), WorkA);
+        Assert.Equal(new Size(800, 600), result.Size);
+        Assert.True(WorkA.Contains(result));
+    }
+
+    [Fact]
     public void ClampToWorkArea_ShrinksOversizedWindow()
     {
         var result = SizeCalculator.ClampToWorkArea(new Rectangle(-50, -50, 5000, 3000), WorkA);

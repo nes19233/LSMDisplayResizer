@@ -27,7 +27,9 @@ oft zu groß oder zu klein und muss jedes Mal von Hand neu aufgezogen werden. LS
 Außerdem:
 
 - Die App merkt sich die **letzte normale Größe** jedes Fensters. Wird ein Fenster maximiert, so auf einen anderen
-  Monitor verschoben und erst dort verkleinert, wird diese gemerkte Größe auf den neuen Monitor umgerechnet.
+  Monitor verschoben und erst dort verkleinert, wird diese gemerkte Größe auf den neuen Monitor umgerechnet. Hat die App
+  das Fenster nie normal gesehen (z. B. maximiert oder minimiert geöffnet), fragt sie die normale Größe bei Windows ab.
+  Ist ein wiederhergestelltes Fenster trotzdem größer als der Bildschirm, wird es mit gleicher Form eingepasst.
 - Das Fenster wird immer **vollständig im Arbeitsbereich** des Zielmonitors gehalten.
 - Die unsichtbaren Fensterränder von Windows 10/11 werden herausgerechnet – Größen beziehen sich auf den sichtbaren Rahmen.
 - Die App ist Per-Monitor-DPI-aware (V2), alle Größen sind echte Pixel.

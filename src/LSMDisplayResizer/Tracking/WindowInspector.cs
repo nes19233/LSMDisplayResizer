@@ -95,8 +95,8 @@ internal static class WindowInspector
 
         if ((style & WS_CHILD) != 0) return SkipReason.Child;
         if (!IsWindowVisible(hwnd)) return SkipReason.Invisible;
-        if (IsIconic(hwnd)) return SkipReason.Minimized;
-        if (IsCloaked(hwnd)) return SkipReason.Cloaked;
+        bool minimized = IsIconic(hwnd);
+        if (!minimized && IsCloaked(hwnd)) return SkipReason.Cloaked;
         if ((exStyle & WS_EX_TOOLWINDOW) != 0) return SkipReason.ToolWindow;
 
         string className = NativeMethods.GetClassName(hwnd);
@@ -112,6 +112,14 @@ internal static class WindowInspector
 
         string processName = GetProcessName(pid);
         if (excludedProcesses != null && excludedProcesses.Contains(processName)) return SkipReason.Excluded;
+
+        if (minimized)
+        {
+            // Minimiert: Rahmen = Lage beim Wiederherstellen (die echte Position liegt außerhalb des Bildschirms).
+            if (GetNormalFrame(hwnd) is { } normal)
+                snapshot = new WindowSnapshot(hwnd, pid, processName, NativeMethods.GetWindowText(hwnd), className, normal, normal);
+            return SkipReason.Minimized;
+        }
 
         snapshot = new WindowSnapshot(hwnd, pid, processName, NativeMethods.GetWindowText(hwnd), className,
             GetWindowRectangle(hwnd), GetFrameBounds(hwnd));
@@ -142,6 +150,28 @@ internal static class WindowInspector
 
     public static Rectangle GetWindowRectangle(IntPtr hwnd) =>
         GetWindowRect(hwnd, out RECT r) ? r.ToRectangle() : Rectangle.Empty;
+
+    /// <summary>
+    /// Sichtbarer Rahmen, den ein maximiertes oder minimiertes Fenster beim Wiederherstellen bekommt, in
+    /// Bildschirmkoordinaten. Windows liefert ihn in Arbeitsbereichskoordinaten (verschoben um eine Taskleiste oben/links
+    /// am Hauptmonitor) und samt unsichtbarer Ränder links, rechts und unten – beides wird herausgerechnet.
+    /// </summary>
+    public static Rectangle? GetNormalFrame(IntPtr hwnd)
+    {
+        var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (!GetWindowPlacement(hwnd, ref wp)) return null;
+        var r = wp.rcNormalPosition.ToRectangle();
+        if (r.Width <= 0 || r.Height <= 0) return null;
+
+        if (System.Windows.Forms.Screen.PrimaryScreen is { } primary)
+            r.Offset(primary.WorkingArea.Left - primary.Bounds.Left, primary.WorkingArea.Top - primary.Bounds.Top);
+
+        uint dpi = GetDpiForWindow(hwnd);
+        int border = dpi == 0 ? 7
+            : Math.Max(0, GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1);
+        if (r.Width <= 2 * border || r.Height <= border) return r;
+        return Rectangle.FromLTRB(r.Left + border, r.Top, r.Right - border, r.Bottom - border);
+    }
 
     /// <summary>
     /// Sichtbarer Fensterrahmen ohne die unsichtbaren Ränder (DWMWA_EXTENDED_FRAME_BOUNDS).

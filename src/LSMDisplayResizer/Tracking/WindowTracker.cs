@@ -61,6 +61,9 @@ internal sealed class WindowTracker : IDisposable
         /// </summary>
         public bool WasNormal;
 
+        /// <summary>Zuletzt maximiert oder minimiert gesehen – das nächste normale Erscheinen ist ein Wiederherstellen.</summary>
+        public bool WasMaxOrMin;
+
         /// <summary>Programm und Fensterklasse ("outlook.exe|rctrl_renwnd32") – zum Wiedererkennen nach dem Schließen.</summary>
         public string Identity = string.Empty;
 
@@ -87,6 +90,7 @@ internal sealed class WindowTracker : IDisposable
         {
             WasNormal = frame != null;
             if (frame is not { } f) return;
+            WasMaxOrMin = false;
             if (Aspect != null && (Math.Abs(f.Width - _aspectFor.Width) > 8 || Math.Abs(f.Height - _aspectFor.Height) > 8))
                 Aspect = null; // Größe geändert → die neue Form gilt
             MonitorId = monitor.Key;
@@ -378,7 +382,12 @@ internal sealed class WindowTracker : IDisposable
             return;
         }
 
-        if (IsFullHeight(snap, monitor))
+        // Wiederhergestellt (war maximiert/minimiert) auf einem anderen Monitor als dem seines letzten normalen Zustands:
+        // Windows zieht zu große Fenster dabei oft auf volle Höhe – das ist kein Andocken, also trotzdem anpassen.
+        bool restoredElsewhere = trigger == Trigger.Location && !Frozen &&
+                                 _windows.TryGetValue(hwnd, out var before) && before is { WasMaxOrMin: true, HasNormalFrame: true } &&
+                                 !string.Equals(before.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
+        if (IsFullHeight(snap, monitor) && !restoredElsewhere)
         {
             HandleSkipped(hwnd, SkipReason.FullHeight, snap, trigger);
             return;
@@ -403,8 +412,18 @@ internal sealed class WindowTracker : IDisposable
                               !string.Equals(tw.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
         if (!monitorChanged || trigger is Trigger.Snapshot or Trigger.Shown or Trigger.Foreground)
         {
+            bool restored = !tw.HasNormalFrame || tw.WasMaxOrMin;
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
+
+            // Wiederhergestellt (oder zum ersten Mal normal gesehen) und größer als der Bildschirm – typisch für ein Fenster
+            // mit der Größe eines anderen Monitors: mit gleicher Form einpassen statt über den Rand ragen zu lassen.
+            if (restored && trigger == Trigger.Location && _settings.Enabled && now >= tw.SuppressUntil &&
+                SizeCalculator.FitKeepingAspect(snap.FrameRect, monitor.WorkArea) is { } fitted && fitted.Size != snap.FrameRect.Size)
+            {
+                Apply(snap, fitted, $"wiederhergestellt auf {monitor.DisplayName}",
+                    "größer als der Bildschirm, mit gleicher Form eingepasst", monitor, tw, SizeCalculator.AspectOf(snap.FrameRect.Size));
+            }
             return;
         }
 
@@ -577,8 +596,8 @@ internal sealed class WindowTracker : IDisposable
 
     private void HandleSkipped(IntPtr hwnd, SkipReason reason, WindowSnapshot? snap, Trigger trigger)
     {
-        // Maximierte/angeordnete Fenster weiter verfolgen: Monitor merken, letzten normalen Rahmen behalten.
-        if (snap != null && reason is SkipReason.Maximized or SkipReason.Arranged or SkipReason.FullHeight)
+        // Maximierte/minimierte/angeordnete Fenster weiter verfolgen: Monitor merken, letzten normalen Rahmen behalten.
+        if (snap != null && reason is SkipReason.Maximized or SkipReason.Minimized or SkipReason.Arranged or SkipReason.FullHeight)
         {
             var monitor = _monitors.FromWindow(hwnd);
             if (monitor != null)
@@ -586,7 +605,20 @@ internal sealed class WindowTracker : IDisposable
                 var tw = GetOrAdd(hwnd, trigger == Trigger.Snapshot ? DateTime.MinValue : DateTime.UtcNow, snap);
                 // Eingefroren (Anzeigeänderung/Ersatzanzeige): Zustand von vorher behalten – Windows staucht beim
                 // Umräumen Fenster auf volle Höhe, das ist kein Andocken durch den Benutzer.
-                if (!Frozen) tw.Record(monitor, frame: null);
+                if (!Frozen)
+                {
+                    bool maxOrMin = reason is SkipReason.Maximized or SkipReason.Minimized;
+                    // Nie normal gesehen (z. B. maximiert geöffnet): normale Größe bei Windows abfragen – sonst fehlt beim
+                    // Wiederherstellen auf einem anderen Monitor die Ausgangsbasis.
+                    if (maxOrMin && !tw.HasNormalFrame && WindowInspector.GetNormalFrame(hwnd) is { } normal &&
+                        _monitors.FromRect(normal) is { } home)
+                    {
+                        tw.Record(home, normal);
+                        Log.Debug($"{snap.Describe()}: normale Größe {normal.Width}×{normal.Height} auf {home.DisplayName} übernommen ({WindowInspector.SkipReasonText(reason)})");
+                    }
+                    tw.Record(monitor, frame: null);
+                    tw.WasMaxOrMin = maxOrMin;
+                }
                 // Maximierte Fenster: Monitor je Konstellation merken (angedockte/aufgezogene nicht – die ordnet Windows).
                 if (reason == SkipReason.Maximized) RememberLayout(tw, monitor, maximized: true);
             }

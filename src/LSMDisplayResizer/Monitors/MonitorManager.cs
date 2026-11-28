@@ -31,6 +31,14 @@ internal sealed class MonitorManager
         return hmon == IntPtr.Zero ? null : FromHandle(hmon);
     }
 
+    /// <summary>Monitor, auf dem der größte Teil von <paramref name="rect"/> liegt (sonst der nächstgelegene).</summary>
+    public MonitorDescriptor? FromRect(Rectangle rect)
+    {
+        var r = new RECT { Left = rect.Left, Top = rect.Top, Right = rect.Right, Bottom = rect.Bottom };
+        IntPtr hmon = MonitorFromRect(ref r, MONITOR_DEFAULTTONEAREST);
+        return hmon == IntPtr.Zero ? null : FromHandle(hmon);
+    }
+
     public MonitorDescriptor? FromHandle(IntPtr hmon)
     {
         var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>(), szDevice = string.Empty };

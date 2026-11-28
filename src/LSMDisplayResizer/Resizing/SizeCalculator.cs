@@ -128,6 +128,17 @@ internal static class SizeCalculator
         return new Point(newWork.Left + Round(relX * newWork.Width), newWork.Top + Round(relY * newWork.Height));
     }
 
+    /// <summary>
+    /// Ist das Rechteck größer als der Arbeitsbereich, wird es gleichmäßig verkleinert (gleiche Form) und hineingeschoben;
+    /// sonst nur hineingeschoben.
+    /// </summary>
+    public static Rectangle FitKeepingAspect(Rectangle r, Rectangle work)
+    {
+        if (r.Width <= 0 || r.Height <= 0 || work.Width <= 0 || work.Height <= 0) return ClampToWorkArea(r, work);
+        double f = Math.Min(1.0, Math.Min((double)work.Width / r.Width, (double)work.Height / r.Height));
+        return ClampToWorkArea(new Rectangle(r.Location, new Size(Round(r.Width * f), Round(r.Height * f))), work);
+    }
+
     /// <summary>Hält das Rechteck vollständig im Arbeitsbereich (verkleinert es notfalls).</summary>
     public static Rectangle ClampToWorkArea(Rectangle r, Rectangle work)
     {

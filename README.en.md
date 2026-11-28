@@ -32,7 +32,9 @@ resized by hand every time. LSM Display Resizer does that for you.
   remembered: size and position of normal windows are converted from their last non-maximized state, as with any monitor
   change, so a change made on the other monitor is kept. Maximized windows stay maximized and only switch monitor.
 - Remembers each window's **last normal size** – also across maximizing and snapping. Windows that only fill the full
-  screen height (snapped) are treated like maximized ones.
+  screen height (snapped) are treated like maximized ones. If the app never saw a window in its normal state (e.g. opened
+  maximized or minimized), it asks Windows for the normal size. A restored window that is still larger than the screen
+  is fitted with the same shape.
 - **Reopened windows:** when a program window is closed and the program later opens it on another monitor with its old
   size (e.g. Outlook after undocking), the window is adjusted as if it had been moved there.
 - **Wallpaper across monitors:** one large image is spread seamlessly over all monitors (by physical size via EDID or by
