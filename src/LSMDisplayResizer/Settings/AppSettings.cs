@@ -48,6 +48,22 @@ internal sealed class AppSettings
     public bool TreatFullHeightAsSnapped { get; set; } = true;
 
     /// <summary>
+    /// Breite Monitore (Seitenverhältnis ab 2:1, z. B. 3440 × 1440) wie zwei Monitore behandeln: Fenster werden auf einen
+    /// virtuellen Bereich umgerechnet statt auf die ganze Breite, und beim Umschalten zwischen Bild-neben-Bild und einem
+    /// Bild kommen sie an dieselbe Stelle (siehe <see cref="Monitors.MonitorSplit"/>).
+    /// </summary>
+    public bool SplitWideMonitors { get; set; } = true;
+
+    /// <summary>Anteil des linken Bereichs an der Breite eines geteilten Monitors in Prozent (20–80).</summary>
+    public int SplitLeftPercent { get; set; } = 50;
+
+    /// <summary>
+    /// Maximieren (Schaltfläche, Doppelklick auf die Titelleiste) füllt auf einem geteilten Monitor nur den Bereich unter
+    /// dem Mauszeiger. Noch einmal maximieren oder dabei Umschalt halten ergibt den ganzen Monitor.
+    /// </summary>
+    public bool MaximizeToSplitArea { get; set; }
+
+    /// <summary>
     /// Nach Anzeigeänderungen (An-/Abdocken, Monitor ab-/angesteckt, Standby) Fenster, die Windows auf einen
     /// anderen Monitor geschoben hat, anpassen – ausgehend von ihrem Zustand vor der Änderung.
     /// </summary>
@@ -105,6 +121,7 @@ internal sealed class AppSettings
         DebounceMilliseconds = Math.Clamp(DebounceMilliseconds, 50, 5000);
         DisplayChangeDelaySeconds = Math.Clamp(DisplayChangeDelaySeconds, 2, 60);
         PercentHeightScaling = Math.Clamp(PercentHeightScaling, 0, 100);
+        SplitLeftPercent = Math.Clamp(SplitLeftPercent, Monitors.MonitorSplit.MinPercent, Monitors.MonitorSplit.MaxPercent);
         if (Language is not ("auto" or "de" or "en")) Language = "auto";
         if (!Enum.IsDefined(Mode)) Mode = ResizeMode.Percent;
         Wallpaper ??= new WallpaperSettings();

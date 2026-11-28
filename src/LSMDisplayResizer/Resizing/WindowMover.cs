@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
+using LSMDisplayResizer.Interop;
 using LSMDisplayResizer.Tracking;
 using static LSMDisplayResizer.Interop.NativeMethods;
 
@@ -91,6 +92,27 @@ internal static class WindowMover
         Move(hwnd, normalFrameOnTarget);
         ShowWindow(hwnd, SW_MAXIMIZE);
         return IsZoomed(hwnd);
+    }
+
+    /// <summary>
+    /// Setzt ein Fenster auf <paramref name="targetFrame"/> und – falls es maximiert ist – zugleich in den normalen Zustand,
+    /// ohne erst auf seine alte Größe zurückzuspringen (Wiederherstellungsrechteck = Ziel, dann genau setzen).
+    /// </summary>
+    public static MoveResult MoveNormal(IntPtr hwnd, Rectangle targetFrame)
+    {
+        if (IsZoomed(hwnd))
+        {
+            var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+            if (GetWindowPlacement(hwnd, ref wp))
+            {
+                var r = WindowInspector.ToPlacementRect(hwnd, targetFrame);
+                wp.rcNormalPosition = new RECT { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };
+                wp.showCmd = SW_SHOWNOACTIVATE;
+                wp.flags = 0;
+                SetWindowPlacement(hwnd, ref wp);
+            }
+        }
+        return Move(hwnd, targetFrame);
     }
 
     private static bool IsClearlyDifferent(Rectangle a, Rectangle b, int tolerance = 2) =>

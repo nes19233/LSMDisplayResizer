@@ -31,6 +31,22 @@ Außerdem:
   das Fenster nie normal gesehen (z. B. maximiert oder minimiert geöffnet), fragt sie die normale Größe bei Windows ab.
   Ist ein wiederhergestelltes Fenster trotzdem größer als der Bildschirm, wird es mit gleicher Form eingepasst.
 - Das Fenster wird immer **vollständig im Arbeitsbereich** des Zielmonitors gehalten.
+- **Angedockte Fenster** (Windows-Andocken: Win + Pfeil links/rechts, an den Rand ziehen oder das Andock-Layout an der
+  Maximieren-Schaltfläche) merkt sich die App immer – samt Bereich (z. B. linke Hälfte, rechtes oberes Viertel) und auch,
+  während sie minimiert sind (Windows meldet ein minimiertes angedocktes Fenster nicht als angedockt). Nach einem
+  Monitorwechsel kommen sie wieder an diese Stelle. Zieht man ein angedocktes Fenster heraus, gibt Windows ihm seine Größe
+  von vorher zurück – auch auf einem ganz anderen Monitor; die App rechnet sie auf den Monitor um, auf dem es landet.
+- **Breite Monitore** (ab 2:1, z. B. 3440 × 1440) behandelt die App standardmäßig wie zwei Monitore, aufgeteilt 50 : 50
+  (einstellbar, 20–80 %). Fenster werden auf einen Bereich umgerechnet statt auf die ganze Breite: 60 % der Laptopbreite
+  werden 60 % eines Bereichs, nicht 60 % von 3440 Pixeln. Die Bereiche tragen dieselben Kennungen wie die beiden Hälften
+  desselben Monitors im **Bild-neben-Bild-Modus** – beim Umschalten bleibt jedes Fenster auf seiner Hälfte: Freie Fenster
+  behalten Größe und Lage, auf einer Hälfte maximierte werden im entsprechenden Bereich angedockt, und ein Fenster, das
+  einen Bereich ganz ausfüllt, wird nach dem Zurückschalten auf seiner Hälfte maximiert. Ein Fenster, das breiter als ein
+  Bereich ist, bezieht sich auf den ganzen Monitor.
+- Optional (standardmäßig aus): **Maximieren füllt nur den Bereich** unter dem Mauszeiger – über die Schaltfläche wie
+  per Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei Umschalt halten ergibt den ganzen Monitor.
+  Windows kennt die Bereiche nicht; das Fenster wird kurz ganz maximiert und dann eingepasst. Ein so eingepasstes Fenster
+  ist für Windows ein normales Fenster: Zieht man es heraus, setzt die App die Größe von vorher (umgerechnet) zurück.
 - Die unsichtbaren Fensterränder von Windows 10/11 werden herausgerechnet – Größen beziehen sich auf den sichtbaren Rahmen.
 - Die App ist Per-Monitor-DPI-aware (V2), alle Größen sind echte Pixel.
 - Monitore werden über ihre Geräte-ID wiedererkannt (nicht nur über „DISPLAY1“). Wird ein Monitor an einen anderen
@@ -38,7 +54,7 @@ Außerdem:
 
 ### Diese Fenster werden nie angepasst
 
-- maximierte, minimierte und per Snap angeordnete Fenster
+- maximierte, minimierte und angedockte Fenster (angedockte werden nur an ihren Bereich zurückgesetzt, siehe oben)
 - Fenster, die die **volle Bildschirmhöhe** nutzen: Windows zieht angedockte Fenster (z. B. linke Bildschirmhälfte)
   oft nur auf volle Höhe, statt sie zu maximieren. Sie werden wie maximierte behandelt – ihre Größe wird nicht gemerkt,
   es gilt weiter die letzte normale Größe (abschaltbar unter Allgemein → Verhalten)
@@ -172,7 +188,7 @@ Alles liegt in `%AppData%\LSM Display Resizer\`:
 | Datei | Inhalt |
 |---|---|
 | `settings.json` | Einstellungen (kann bei beendeter App auch von Hand bearbeitet werden) |
-| `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation. Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden. Löschen bei beendeter App = alles vergessen |
+| `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation (bei angedockten Fenstern samt Bereich). Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden. Löschen bei beendeter App = alles vergessen |
 | `log.txt` | Log, max. ca. 1 MB, danach wird nach `log.old.txt` rotiert; Einträge älter als 30 Tage werden täglich entfernt |
 | `Hintergrund\` | erzeugtes Gesamtbild und Sicherung des vorherigen Hintergrundbilds |
 
@@ -207,13 +223,16 @@ Tastatur/Programm, bevor geprüft wird.
   der EDID-Seriennummer, weil Windows Geräte-IDs beim Andocken oft neu vergibt), auf welchem Monitor jedes Fenster lag. Wechselt man z. B. vom Laptop allein wieder auf Laptop + zwei
   Monitore, kommt jedes Fenster auf seinen Monitor zurück. Gemerkt wird nur der Monitor: Größe und Position normaler
   Fenster werden wie bei jedem Monitorwechsel vom letzten nicht-maximierten Zustand aus umgerechnet – eine Änderung auf dem
-  anderen Monitor bleibt also erhalten. **Maximierte** Fenster bleiben maximiert und wechseln nur den Monitor. In einer
-  noch unbekannten Konstellation bleibt jedes Fenster auf dem Monitor, auf den Windows es gelegt hat, und wird dort
-  umgerechnet. Das Gedächtnis wird je Programm gespeichert und übersteht einen Neustart der App oder des Rechners
+  anderen Monitor bleibt also erhalten. **Maximierte** Fenster bleiben maximiert und wechseln nur den Monitor,
+  **angedockte** kommen in ihren Bereich zurück. In einer noch unbekannten Konstellation bleibt jedes freie Fenster auf
+  dem Monitor, auf den Windows es gelegt hat, und wird dort umgerechnet; maximierte und angedockte kommen an den
+  entsprechenden Platz (siehe *Breite Monitore*). Das Gedächtnis wird je Programm gespeichert und übersteht einen Neustart der App oder des Rechners
   (siehe [Dateien](#dateien)). Abschaltbar unter Allgemein → Verhalten.
   Hinweis: Windows 11 hat unter *System → Anzeige → Mehrere Bildschirme* eine ähnliche Option („Fensterpositionen
   basierend auf der Monitorverbindung speichern“); beide stören sich nicht – die App rechnet danach wie beschrieben vom letzten nicht-maximierten Zustand aus um.
-- **Angeordnete (Snap-)Fenster** bleiben unangetastet, solange sie angeordnet sind.
+- **Angedockte Fenster** ändert die App in ihrer Größe nicht; sie setzt sie nur nach einem Monitorwechsel in ihren
+  Bereich zurück. Von der App gesetzte Bereiche (Maximieren auf einen Bereich, Bild-neben-Bild ausgeschaltet) kennt
+  Windows nicht als angedockt – die Andock-Hilfe von Windows (Snap Assist) bietet sie deshalb nicht an.
 - Im Modus *Prozentual* bewirkt das Tastenkürzel ohne passende feste Regel nur ein Einpassen in den Arbeitsbereich.
 - Fenster ohne veränderbaren Rahmen (z. B. feste Dialoge) werden nicht angepasst. Warum ein Fenster ignoriert wurde,
   zeigt das Log mit der Option „Ausführliches Log“.

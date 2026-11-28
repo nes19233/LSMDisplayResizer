@@ -12,8 +12,11 @@ internal sealed record StoredRect(int X, int Y, int Width, int Height)
     public Rectangle ToRectangle() => new(X, Y, Width, Height);
 }
 
-/// <summary>Gemerkter Monitor eines Fensters in einer Monitorkonstellation.</summary>
-internal sealed record StoredLayout(string MonitorId, bool Maximized);
+/// <summary>
+/// Gemerkter Monitor eines Fensters in einer Monitorkonstellation, bei angedockten Fenstern samt Bereich
+/// (fehlt in Dateien älterer Versionen → null).
+/// </summary>
+internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? Dock = null);
 
 /// <summary>
 /// Letzter normaler Zustand der Fenster eines Programms (Schlüssel: Programm und Fensterklasse, z. B.

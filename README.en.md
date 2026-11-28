@@ -30,7 +30,23 @@ resized by hand every time. LSM Display Resizer does that for you.
 - **Layout per monitor setup:** for every combination of connected monitors (recognized by EDID serial number, since Windows often assigns new device IDs when docking) the app remembers
   which monitor each window was on. When you return to a known setup, windows go back to that monitor. Only the monitor is
   remembered: size and position of normal windows are converted from their last non-maximized state, as with any monitor
-  change, so a change made on the other monitor is kept. Maximized windows stay maximized and only switch monitor.
+  change, so a change made on the other monitor is kept. Maximized windows stay maximized and only switch monitor,
+  snapped windows go back to their area.
+- **Snapped windows** (Windows Snap: Win + Left/Right, dragging to the edge or the snap layouts on the maximize button)
+  are always remembered – including their area (e.g. left half, top right quarter) and also while minimized (Windows does
+  not report a minimized snapped window as snapped). After a monitor change they go back to that area. When you drag a
+  snapped window out, Windows gives it its previous size – even on a completely different monitor; the app converts it to
+  the monitor it lands on.
+- **Wide monitors** (2:1 and wider, e.g. 3440 × 1440) are treated like two monitors by default, split 50 : 50
+  (adjustable, 20–80 %). Windows are converted to one area instead of the full width: 60 % of the laptop width becomes
+  60 % of an area, not 60 % of 3440 pixels. The areas use the same IDs as the two halves of the same monitor in
+  **picture-by-picture** mode, so every window stays on its half when you switch: free windows keep size and position,
+  windows maximized on a half are snapped into the matching area, and a window that fills an area is maximized on its
+  half when you switch back. A window wider than an area refers to the whole monitor.
+- Optional (off by default): **maximize fills only the area** under the mouse pointer – with the button and by
+  double-clicking the title bar. Maximizing again or holding Shift fills the whole monitor. Windows doesn't know the
+  areas; the window is briefly maximized fully and then fitted. For Windows such a window is a normal window: when you
+  drag it out, the app restores its previous (converted) size.
 - The window memory is saved per program in `%AppData%\LSM Display Resizer\windows.json` (every 5 minutes and on exit)
   and survives restarts of the app or the computer. Entries unused for 90 days are removed, at most 200 programs are
   kept. Log entries older than 30 days are removed daily.
@@ -48,7 +64,7 @@ resized by hand every time. LSM Display Resizer does that for you.
   screen ends – e.g. on a split ultrawide monitor.
 - Optional **hotkey** for the active window, **exclusion list**, **start with Windows**, log window.
 
-Never adjusted: maximized, minimized, snapped and full-screen windows, invisible/cloaked windows, tool and child windows,
+Never resized: maximized, minimized, snapped (only moved back to their area) and full-screen windows, invisible/cloaked windows, tool and child windows,
 windows without a resizable frame, the Windows shell, and programs on the exclusion list.
 
 ## Installation

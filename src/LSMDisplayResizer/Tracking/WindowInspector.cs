@@ -166,11 +166,31 @@ internal static class WindowInspector
         if (System.Windows.Forms.Screen.PrimaryScreen is { } primary)
             r.Offset(primary.WorkingArea.Left - primary.Bounds.Left, primary.WorkingArea.Top - primary.Bounds.Top);
 
-        uint dpi = GetDpiForWindow(hwnd);
-        int border = dpi == 0 ? 7
-            : Math.Max(0, GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1);
+        int border = InvisibleBorder(hwnd);
         if (r.Width <= 2 * border || r.Height <= border) return r;
         return Rectangle.FromLTRB(r.Left + border, r.Top, r.Right - border, r.Bottom - border);
+    }
+
+    /// <summary>
+    /// Umkehrung von <see cref="GetNormalFrame"/>: sichtbarer Rahmen → Wiederherstellungsrechteck für SetWindowPlacement
+    /// (Arbeitsbereichskoordinaten, mit unsichtbaren Rändern). Nur ungefähr – danach den Rahmen mit
+    /// <see cref="Resizing.WindowMover.Move"/> genau setzen.
+    /// </summary>
+    public static Rectangle ToPlacementRect(IntPtr hwnd, Rectangle frame)
+    {
+        int border = InvisibleBorder(hwnd);
+        var r = Rectangle.FromLTRB(frame.Left - border, frame.Top, frame.Right + border, frame.Bottom + border);
+        if (System.Windows.Forms.Screen.PrimaryScreen is { } primary)
+            r.Offset(primary.Bounds.Left - primary.WorkingArea.Left, primary.Bounds.Top - primary.WorkingArea.Top);
+        return r;
+    }
+
+    /// <summary>Breite der unsichtbaren Ränder (links, rechts, unten) bei der DPI des Fensters.</summary>
+    private static int InvisibleBorder(IntPtr hwnd)
+    {
+        uint dpi = GetDpiForWindow(hwnd);
+        return dpi == 0 ? 7
+            : Math.Max(0, GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1);
     }
 
     /// <summary>

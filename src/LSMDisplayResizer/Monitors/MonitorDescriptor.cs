@@ -16,6 +16,8 @@ namespace LSMDisplayResizer.Monitors;
 /// Ersatzanzeige ohne angeschlossenen Monitor: Windows hält beim Abstecken mit zugeklapptem Notebook kurz einen
 /// Ausgang mit 1024×768 aktiv, an dem kein Monitorgerät hängt.
 /// </param>
+/// <param name="Parent">Bei einem virtuellen Bereich eines geteilten Monitors der ganze Monitor (siehe <see cref="MonitorSplit"/>).</param>
+/// <param name="Part">Nummer des Bereichs von links (1, 2), 0 = ganzer Monitor.</param>
 internal sealed record MonitorDescriptor(
     IntPtr Handle,
     string DeviceName,
@@ -27,8 +29,16 @@ internal sealed record MonitorDescriptor(
     bool IsPrimary,
     double Scale = 1.0,
     string StableKey = "",
-    bool IsPlaceholder = false)
+    bool IsPlaceholder = false,
+    MonitorDescriptor? Parent = null,
+    int Part = 0)
 {
+    /// <summary>Virtueller Bereich eines geteilten Monitors.</summary>
+    public bool IsPart => Parent != null;
+
+    /// <summary>Der ganze (physische) Monitor – bei einem Bereich der geteilte Monitor, sonst dieser.</summary>
+    public MonitorDescriptor Whole => Parent ?? this;
+
     /// <summary>Nur Ersatzanzeigen aktiv (siehe <see cref="IsPlaceholder"/>) – kein echter Monitor angeschlossen.</summary>
     public static bool OnlyPlaceholders(IReadOnlyCollection<MonitorDescriptor> monitors) =>
         monitors.Count > 0 && monitors.All(m => m.IsPlaceholder);
@@ -38,8 +48,9 @@ internal sealed record MonitorDescriptor(
 
     public string ShortDeviceName => DeviceName.Replace(@"\\.\", string.Empty);
 
-    public string DisplayName =>
-        $"{FriendlyName} – {ShortDeviceName} ({Bounds.Width}×{Bounds.Height}){(IsPrimary ? Localization.L.T(", Hauptmonitor") : string.Empty)}";
+    public string DisplayName => Parent is { } whole
+        ? whole.DisplayName + Localization.L.T(Part == 1 ? ", linker Bereich" : ", rechter Bereich")
+        : $"{FriendlyName} – {ShortDeviceName} ({Bounds.Width}×{Bounds.Height}){(IsPrimary ? Localization.L.T(", Hauptmonitor") : string.Empty)}";
 
     /// <summary>
     /// Holt den Modellteil aus einem Geräteschnittstellenpfad:

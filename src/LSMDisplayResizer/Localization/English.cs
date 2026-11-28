@@ -38,6 +38,17 @@ internal static class English
         ["Beim Ziehen mit der Maus die Ablageposition beibehalten"] = "Keep drop position when dragging with the mouse",
         ["Fenster mit voller Bildschirmhöhe wie angedockte behandeln"] = "Treat full-height windows like snapped windows",
         ["Monitor jedes Fensters pro Monitorkonstellation merken"] = "Remember each window's monitor per monitor setup",
+        ["Breite Monitore und angedockte Fenster"] = "Wide monitors and snapped windows",
+        ["Angedockte Fenster (Windows-Andocken, z. B. Win+Pfeil links oder das Andock-Layout an der Maximieren-Schaltfläche) merkt sich die App immer – samt Bereich und auch über das Minimieren hinweg – und setzt sie nach einem Monitorwechsel wieder an diese Stelle. Zieht man ein angedocktes Fenster heraus, bekommt es die passende Größe für den Monitor, auf dem es landet."] =
+            "The app always remembers snapped windows (Windows Snap, e.g. Win+Left or the snap layouts on the maximize button) – including the area, and also while they are minimized – and puts them back there after a monitor change. When you drag a snapped window out, it gets the right size for the monitor it lands on.",
+        ["Breite Monitore in zwei Bereiche teilen, linker Bereich:"] = "Split wide monitors into two areas, left area:",
+        ["Ab einem Seitenverhältnis von 2:1 (z. B. 3440 × 1440) behandelt die App einen Monitor wie zwei: Fenster werden auf einen Bereich umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → 60 % eines Bereichs). Beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes Fenster auf seiner Hälfte: Auf einer Hälfte maximierte Fenster werden im Bereich angedockt und umgekehrt."] =
+            "From an aspect ratio of 2:1 (e.g. 3440 × 1440) the app treats a monitor like two: windows are converted to one area instead of the full width (60 % of the laptop width → 60 % of an area). When switching between picture-by-picture and a single picture, every window stays on its half: windows maximized on a half are snapped into the area and vice versa.",
+        ["Maximieren füllt nur den Bereich unter dem Mauszeiger"] = "Maximize fills only the area under the mouse pointer",
+        ["Gilt für die Maximieren-Schaltfläche und den Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei die Umschalttaste halten ergibt den ganzen Monitor. Windows selbst kennt die Bereiche nicht: Das Fenster wird kurz ganz maximiert und dann eingepasst."] =
+            "Applies to the maximize button and double-clicking the title bar. Maximizing again, or holding Shift while maximizing, fills the whole monitor. Windows itself doesn't know the areas: the window is briefly maximized fully and then fitted.",
+        [", linker Bereich"] = ", left area",
+        [", rechter Bereich"] = ", right area",
         ["Nach An-/Abdocken und Monitorwechseln Fenster anpassen, höchstens warten:"] = "Adjust windows after docking/undocking and monitor changes, wait at most:",
         ["Sekunden"] = "seconds",
         ["Tastenkürzel für das aktive Fenster:"] = "Hotkey for the active window:",

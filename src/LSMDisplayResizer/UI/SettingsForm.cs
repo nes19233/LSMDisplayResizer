@@ -22,6 +22,9 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _chkKeepDrop;
     private readonly CheckBox _chkFullHeight;
     private readonly CheckBox _chkRestoreLayout;
+    private readonly CheckBox _chkSplit;
+    private readonly NumericUpDown _numSplitPercent;
+    private readonly CheckBox _chkMaximizeToArea;
     private readonly CheckBox _chkSeparator;
     private readonly Button _btnSeparatorColor;
     private readonly NumericUpDown _numSeparatorThickness;
@@ -149,6 +152,34 @@ internal sealed class SettingsForm : Form
                                    "vorher an, sodass Position und Größenverhältnis wieder stimmen – meist nach 2–3 Sekunden. Die Höchstdauer " +
                                    "greift nur, wenn Windows nicht zur Ruhe kommt.",
             hint: true, indent: 20));
+
+        Ui.AddRow(general, Ui.Heading("Breite Monitore und angedockte Fenster"));
+        Ui.AddRow(general, Ui.Text("Angedockte Fenster (Windows-Andocken, z. B. Win+Pfeil links oder das Andock-Layout an der " +
+                                   "Maximieren-Schaltfläche) merkt sich die App immer – samt Bereich und auch über das Minimieren " +
+                                   "hinweg – und setzt sie nach einem Monitorwechsel wieder an diese Stelle. Zieht man ein angedocktes " +
+                                   "Fenster heraus, bekommt es die passende Größe für den Monitor, auf dem es landet.", hint: true));
+        var splitRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        _chkSplit = Ui.Check("Breite Monitore in zwei Bereiche teilen, linker Bereich:");
+        _chkSplit.Margin = new Padding(3, 6, 6, 3);
+        _numSplitPercent = new NumericUpDown
+        {
+            Width = 60, Minimum = MonitorSplit.MinPercent, Maximum = MonitorSplit.MaxPercent, Increment = 5,
+            TextAlign = HorizontalAlignment.Right, Margin = new Padding(3, 3, 3, 3),
+        };
+        splitRow.Controls.Add(_chkSplit);
+        splitRow.Controls.Add(_numSplitPercent);
+        splitRow.Controls.Add(new Label { Text = "%", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
+        Ui.AddRow(general, splitRow);
+        Ui.AddRow(general, Ui.Text("Ab einem Seitenverhältnis von 2:1 (z. B. 3440 × 1440) behandelt die App einen Monitor wie zwei: " +
+                                   "Fenster werden auf einen Bereich umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → " +
+                                   "60 % eines Bereichs). Beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes Fenster auf " +
+                                   "seiner Hälfte: Auf einer Hälfte maximierte Fenster werden im Bereich angedockt und umgekehrt.",
+            hint: true, indent: 20));
+        _chkMaximizeToArea = Ui.Check("Maximieren füllt nur den Bereich unter dem Mauszeiger", indent: 20);
+        Ui.AddRow(general, _chkMaximizeToArea);
+        Ui.AddRow(general, Ui.Text("Gilt für die Maximieren-Schaltfläche und den Doppelklick auf die Titelleiste. Noch einmal maximieren " +
+                                   "oder dabei die Umschalttaste halten ergibt den ganzen Monitor. Windows selbst kennt die Bereiche nicht: " +
+                                   "Das Fenster wird kurz ganz maximiert und dann eingepasst.", hint: true, indent: 40));
 
         var hotkeyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         _chkHotkey = Ui.Check("Tastenkürzel für das aktive Fenster:");
@@ -375,6 +406,7 @@ internal sealed class SettingsForm : Form
         _radRules.CheckedChanged += (_, _) => UpdateModeDependentControls();
         _chkFallback.CheckedChanged += (_, _) => UpdateModeDependentControls();
         _chkKeepAspect.CheckedChanged += (_, _) => UpdateModeDependentControls();
+        _chkSplit.CheckedChanged += (_, _) => UpdateModeDependentControls();
         _chkHotkey.CheckedChanged += (_, _) => _txtHotkey.Enabled = _chkHotkey.Checked;
 
         LoadValues();
@@ -400,6 +432,9 @@ internal sealed class SettingsForm : Form
         _chkKeepDrop.Checked = _settings.KeepDropPositionOnDrag;
         _chkFullHeight.Checked = _settings.TreatFullHeightAsSnapped;
         _chkRestoreLayout.Checked = _settings.RestoreLayoutPerConfiguration;
+        _chkSplit.Checked = _settings.SplitWideMonitors;
+        _numSplitPercent.Value = Math.Clamp(_settings.SplitLeftPercent, MonitorSplit.MinPercent, MonitorSplit.MaxPercent);
+        _chkMaximizeToArea.Checked = _settings.MaximizeToSplitArea;
         _chkSeparator.Checked = _settings.Separator.Enabled;
         _numSeparatorThickness.Parent!.Enabled = _settings.Separator.Enabled;
         _separatorColor = _settings.Separator.GetColor();
@@ -439,6 +474,8 @@ internal sealed class SettingsForm : Form
         // Gilt für den Prozentual-Modus und für die prozentuale Anpassung ohne passende Regel.
         _chkKeepAspect.Enabled = _radPercent.Checked || _chkFallback.Checked;
         _numHeightScaling.Enabled = _chkKeepAspect.Enabled && !_chkKeepAspect.Checked;
+        _numSplitPercent.Enabled = _chkSplit.Checked;
+        _chkMaximizeToArea.Enabled = _chkSplit.Checked;
         _lblRulesModeHint.Text = _radRules.Checked
             ? string.Empty
             : L.T("Modus ist „Prozentual“: Die Regeln werden derzeit nur für das Tastenkürzel verwendet.");
@@ -653,6 +690,9 @@ internal sealed class SettingsForm : Form
         _settings.KeepDropPositionOnDrag = _chkKeepDrop.Checked;
         _settings.TreatFullHeightAsSnapped = _chkFullHeight.Checked;
         _settings.RestoreLayoutPerConfiguration = _chkRestoreLayout.Checked;
+        _settings.SplitWideMonitors = _chkSplit.Checked;
+        _settings.SplitLeftPercent = (int)_numSplitPercent.Value;
+        _settings.MaximizeToSplitArea = _chkMaximizeToArea.Checked;
         _settings.Separator.Enabled = _chkSeparator.Checked;
         _settings.Separator.Color = SeparatorSettings.ToHex(_separatorColor);
         _settings.Separator.Thickness = (int)_numSeparatorThickness.Value;
