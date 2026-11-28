@@ -31,6 +31,9 @@ resized by hand every time. LSM Display Resizer does that for you.
   which monitor each window was on. When you return to a known setup, windows go back to that monitor. Only the monitor is
   remembered: size and position of normal windows are converted from their last non-maximized state, as with any monitor
   change, so a change made on the other monitor is kept. Maximized windows stay maximized and only switch monitor.
+- The window memory is saved per program in `%AppData%\LSM Display Resizer\windows.json` (every 5 minutes and on exit)
+  and survives restarts of the app or the computer. Entries unused for 90 days are removed, at most 200 programs are
+  kept. Log entries older than 30 days are removed daily.
 - Remembers each window's **last normal size** – also across maximizing and snapping. Windows that only fill the full
   screen height (snapped) are treated like maximized ones. If the app never saw a window in its normal state (e.g. opened
   maximized or minimized), it asks Windows for the normal size. A restored window that is still larger than the screen
@@ -98,7 +101,8 @@ Settings and log are stored per user in `%AppData%\LSM Display Resizer\`.
 - Windows of programs running **as administrator** can only be adjusted if the app itself runs as administrator.
 - Some programs enforce their own minimum/maximum size.
 - During the first ~1.5 seconds after a window opens the app does not intervene (many programs restore their own position).
-- The layout memory per monitor setup applies to windows that stay open and is lost when the app exits.
+- The window memory is kept per program (program and window class), not per individual window – several windows of the
+  same program share one entry.
 - Physical wallpaper layout supports side-by-side monitors; other arrangements are split by pixels.
 
 ## Building

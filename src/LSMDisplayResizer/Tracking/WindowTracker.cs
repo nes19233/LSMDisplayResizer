@@ -123,9 +123,27 @@ internal sealed class WindowTracker : IDisposable
     /// <param name="Maximized">Fenster war maximiert.</param>
     private readonly record struct LayoutEntry(string MonitorId, bool Maximized);
 
-    /// <summary>Letzter normaler Zustand eines geschlossenen Fensters (je Programm und Fensterklasse).</summary>
+    /// <summary>
+    /// Letzter normaler Zustand eines geschlossenen Fensters (je Programm und Fensterklasse), samt gemerktem Monitor je
+    /// Monitorkonstellation. Wird dauerhaft gespeichert (siehe <see cref="WindowMemoryStore"/>).
+    /// </summary>
     private sealed record ClosedWindow(string MonitorId, string MonitorName, Rectangle Frame, Rectangle WorkArea, double Scale,
-        double? Aspect);
+        double? Aspect, IReadOnlyDictionary<string, LayoutEntry> Layouts, DateTime LastUsedUtc)
+    {
+        public static ClosedWindow Of(TrackedWindow tw, DateTime nowUtc) =>
+            new(tw.MonitorId, tw.MonitorName, tw.Frame, tw.WorkArea, tw.Scale, tw.Aspect,
+                new Dictionary<string, LayoutEntry>(tw.Layouts, StringComparer.OrdinalIgnoreCase), nowUtc);
+
+        public StoredWindow ToStored(string identity) =>
+            new(identity, MonitorId, MonitorName, StoredRect.From(Frame), StoredRect.From(WorkArea), Scale, Aspect,
+                Layouts.ToDictionary(p => p.Key, p => new StoredLayout(p.Value.MonitorId, p.Value.Maximized)), LastUsedUtc);
+
+        public static ClosedWindow FromStored(StoredWindow s) =>
+            new(s.MonitorId, s.MonitorName, s.Frame.ToRectangle(), s.WorkArea.ToRectangle(), s.Scale, s.Aspect,
+                (s.Layouts ?? []).ToDictionary(p => p.Key, p => new LayoutEntry(p.Value.MonitorId, p.Value.Maximized),
+                    StringComparer.OrdinalIgnoreCase),
+                s.LastUsedUtc);
+    }
 
     /// <summary>Höchstzahl gemerkter geschlossener Fenster (älteste fallen heraus).</summary>
     private const int MaxClosedWindows = 200;
@@ -162,6 +180,11 @@ internal sealed class WindowTracker : IDisposable
     private readonly List<IntPtr> _hooks = [];
     private readonly System.Windows.Forms.Timer _debounceTimer;
     private readonly System.Windows.Forms.Timer _cleanupTimer;
+    private readonly WindowMemoryStore? _store;
+    private int _cleanupTicks;
+
+    /// <summary>Gemerkte Fensterzustände alle so viele Aufräum-Durchgänge (je 1 min) speichern.</summary>
+    private const int SaveEveryCleanupTicks = 5;
 
     private SynchronizationContext? _uiContext;
     private AppSettings _settings;
@@ -187,9 +210,11 @@ internal sealed class WindowTracker : IDisposable
     /// <summary>Zustände eingefroren: Anzeigeänderung läuft oder nur Ersatzanzeige aktiv.</summary>
     private bool Frozen => _relayoutPending || _onPlaceholder;
 
-    public WindowTracker(MonitorManager monitors, AppSettings settings)
+    /// <param name="store">Dauerhafte Speicherung der Fensterzustände; null = nur im Arbeitsspeicher.</param>
+    public WindowTracker(MonitorManager monitors, AppSettings settings, WindowMemoryStore? store = null)
     {
         _monitors = monitors;
+        _store = store;
         _settings = settings;
         _excluded = BuildExcludedSet(settings);
         _winEventCallback = OnWinEvent;
@@ -198,7 +223,7 @@ internal sealed class WindowTracker : IDisposable
         _debounceTimer.Tick += (_, _) => SafeRun(OnDebounceTick);
 
         _cleanupTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
-        _cleanupTimer.Tick += (_, _) => SafeRun(RemoveDeadWindows);
+        _cleanupTimer.Tick += (_, _) => SafeRun(OnCleanupTick);
     }
 
     /// <summary>Muss auf dem UI-Thread (mit Nachrichtenschleife) aufgerufen werden.</summary>
@@ -223,7 +248,9 @@ internal sealed class WindowTracker : IDisposable
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionEnding += OnSessionEnding;
 
+        LoadMemory();
         SnapshotAllWindows();
         _cleanupTimer.Start();
         Log.Info($"Fensterüberwachung gestartet ({_windows.Count} Fenster erfasst, {_monitors.GetAll().Count} Monitor(e))");
@@ -399,7 +426,9 @@ internal sealed class WindowTracker : IDisposable
             tw = GetOrAdd(hwnd, trigger == Trigger.Snapshot ? DateTime.MinValue : now, snap);
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
-            if (trigger != Trigger.Snapshot) ScheduleReopenCheck(hwnd, tw, now);
+            // Auch beim Start: Ein Programm, das vor dem Neustart auf einem anderen Monitor geschlossen wurde, kann
+            // inzwischen wieder offen sein.
+            ScheduleReopenCheck(hwnd, tw, now);
             return;
         }
 
@@ -654,7 +683,7 @@ internal sealed class WindowTracker : IDisposable
         if (tw.Identity.Length == 0 || !tw.HasNormalFrame) return;
 
         _closed.Remove(tw.Identity); // neu einfügen = ans Ende (jüngster Eintrag)
-        _closed[tw.Identity] = new ClosedWindow(tw.MonitorId, tw.MonitorName, tw.Frame, tw.WorkArea, tw.Scale, tw.Aspect);
+        _closed[tw.Identity] = ClosedWindow.Of(tw, DateTime.UtcNow);
         if (_closed.Count > MaxClosedWindows) _closed.Remove(_closed.Keys.First());
     }
 
@@ -667,6 +696,8 @@ internal sealed class WindowTracker : IDisposable
         if (tw.Identity.Length == 0) return;
         RemoveDeadWindows(); // gerade geschlossene Fenster sofort übernehmen, nicht erst beim nächsten Aufräumen
         if (!_closed.Remove(tw.Identity, out var closed)) return;
+        // Gemerkten Monitor je Konstellation übernehmen (z. B. nach einem Neustart).
+        foreach (var (config, layout) in closed.Layouts) tw.Layouts.TryAdd(config, layout);
         _reopenChecks[hwnd] = (now + NewWindowGrace, closed);
         if (!_debounceTimer.Enabled) _debounceTimer.Start();
     }
@@ -962,6 +993,42 @@ internal sealed class WindowTracker : IDisposable
         tw.Layouts[key] = new LayoutEntry(monitor.Key, maximized);
     }
 
+    private void OnCleanupTick()
+    {
+        RemoveDeadWindows();
+        if (++_cleanupTicks % SaveEveryCleanupTicks == 0) SaveMemory();
+    }
+
+    /// <summary>Gespeicherte Fensterzustände laden (vor der ersten Bestandsaufnahme).</summary>
+    private void LoadMemory()
+    {
+        if (_store == null) return;
+        var entries = _store.Load(DateTime.UtcNow);
+        foreach (var e in entries) _closed[e.Identity] = ClosedWindow.FromStored(e); // älteste zuerst
+        if (entries.Count > 0) Log.Info($"{entries.Count} gemerkte Fenster geladen");
+    }
+
+    /// <summary>
+    /// Fensterzustände dauerhaft speichern: geschlossene und – als wären sie gerade geschlossen worden – offene Fenster.
+    /// Nicht während einer Anzeigeänderung, dann sind die Zustände eingefroren bzw. von Windows umgeräumt.
+    /// </summary>
+    private void SaveMemory()
+    {
+        if (_store == null || Frozen) return;
+        var now = DateTime.UtcNow;
+        var entries = _closed.Select(p => p.Value.ToStored(p.Key))
+            .Concat(_windows.Values.Where(t => t.Identity.Length > 0 && t.HasNormalFrame)
+                .Select(t => ClosedWindow.Of(t, now).ToStored(t.Identity)));
+        _store.Save(entries, now);
+    }
+
+    private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+    {
+        var ctx = _uiContext;
+        if (ctx == null) return;
+        ctx.Send(_ => SafeRun(() => { if (!_disposed) SaveMemory(); }), null);
+    }
+
     private void RemoveDeadWindows()
     {
         foreach (var hwnd in _windows.Keys.Where(h => !IsWindow(h)).ToList())
@@ -1028,9 +1095,15 @@ internal sealed class WindowTracker : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        SafeRun(() =>
+        {
+            RemoveDeadWindows();
+            SaveMemory();
+        });
         _disposed = true;
 
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionEnding -= OnSessionEnding;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
 

@@ -172,7 +172,8 @@ Alles liegt in `%AppData%\LSM Display Resizer\`:
 | Datei | Inhalt |
 |---|---|
 | `settings.json` | Einstellungen (kann bei beendeter App auch von Hand bearbeitet werden) |
-| `log.txt` | Log, max. ca. 1 MB, danach wird nach `log.old.txt` rotiert |
+| `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation. Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden. Löschen bei beendeter App = alles vergessen |
+| `log.txt` | Log, max. ca. 1 MB, danach wird nach `log.old.txt` rotiert; Einträge älter als 30 Tage werden täglich entfernt |
 | `Hintergrund\` | erzeugtes Gesamtbild und Sicherung des vorherigen Hintergrundbilds |
 
 Zusätzlich nur in `settings.json`: `debounceMilliseconds` (Standard 300) – Wartezeit nach einer Positionsänderung per
@@ -208,8 +209,8 @@ Tastatur/Programm, bevor geprüft wird.
   Fenster werden wie bei jedem Monitorwechsel vom letzten nicht-maximierten Zustand aus umgerechnet – eine Änderung auf dem
   anderen Monitor bleibt also erhalten. **Maximierte** Fenster bleiben maximiert und wechseln nur den Monitor. In einer
   noch unbekannten Konstellation bleibt jedes Fenster auf dem Monitor, auf den Windows es gelegt hat, und wird dort
-  umgerechnet. Das Gedächtnis gilt für Fenster, die zwischendurch geöffnet bleiben, und geht beim
-  Beenden der App verloren. Abschaltbar unter Allgemein → Verhalten.
+  umgerechnet. Das Gedächtnis wird je Programm gespeichert und übersteht einen Neustart der App oder des Rechners
+  (siehe [Dateien](#dateien)). Abschaltbar unter Allgemein → Verhalten.
   Hinweis: Windows 11 hat unter *System → Anzeige → Mehrere Bildschirme* eine ähnliche Option („Fensterpositionen
   basierend auf der Monitorverbindung speichern“); beide stören sich nicht – die App rechnet danach wie beschrieben vom letzten nicht-maximierten Zustand aus um.
 - **Angeordnete (Snap-)Fenster** bleiben unangetastet, solange sie angeordnet sind.

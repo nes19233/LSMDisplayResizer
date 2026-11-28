@@ -19,6 +19,9 @@ internal static class AppInfo
 
     public static string LogFile => Path.Combine(DataDirectory, "log.txt");
 
+    /// <summary>Dauerhaft gemerkte Fensterzustände (siehe <see cref="Tracking.WindowMemoryStore"/>).</summary>
+    public static string WindowsFile => Path.Combine(DataDirectory, "windows.json");
+
     public static bool IsElevated { get; } = ReadIsElevated();
 
     private static string ReadVersion()
