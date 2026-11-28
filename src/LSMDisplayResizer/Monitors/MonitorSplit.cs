@@ -80,6 +80,25 @@ internal static class MonitorSplit
         Parts(monitor, leftPercent).FirstOrDefault(p => Rectangle.Inflate(p.WorkArea, Tolerance, Tolerance).Contains(frame))
         ?? monitor;
 
+    /// <summary>
+    /// Derselbe Bildschirm bei unveränderter Auflösung, nur anders betrachtet: ganzer Monitor ↔ Bereich (z. B. aus einer
+    /// älteren Version oder vor dem Ein-/Ausschalten der Teilung gemerkt) oder Bild-neben-Bild-Hälfte ↔ gleich großer
+    /// Bereich. Dann gelten die Pixelgrößen weiter – nichts umrechnen.
+    /// </summary>
+    /// <param name="oldKey">Gemerkter Monitor bzw. Bereich.</param>
+    /// <param name="oldWork">Arbeitsbereich, auf den sich die gemerkte Größe bezog.</param>
+    /// <param name="current">Aktueller Monitor bzw. Bereich.</param>
+    public static bool IsSameScreen(string oldKey, Rectangle oldWork, MonitorDescriptor current, int? leftPercent)
+    {
+        var whole = current.Whole;
+        bool samePhysical = string.Equals(oldKey, whole.Key, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(oldKey, PartKey(whole.Key, 1), StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(oldKey, PartKey(whole.Key, 2), StringComparison.OrdinalIgnoreCase);
+        if (!samePhysical) return false;
+        return oldWork == current.WorkArea || oldWork == whole.WorkArea ||
+               Parts(whole, leftPercent ?? 50).Any(p => p.WorkArea == oldWork);
+    }
+
     /// <summary>Bereich unter einem Punkt (z. B. dem Mauszeiger); null, wenn der Punkt nicht auf einem Bereich liegt.</summary>
     public static MonitorDescriptor? PartAt(MonitorDescriptor monitor, Point point, int? leftPercent) =>
         Parts(monitor, leftPercent).FirstOrDefault(p => p.Bounds.Contains(point));

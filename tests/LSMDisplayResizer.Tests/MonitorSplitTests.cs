@@ -93,6 +93,26 @@ public class MonitorSplitTests
     public void PartIndex(string key, int expected) => Assert.Equal(expected, MonitorSplit.PartIndex(key));
 
     [Fact]
+    public void IsSameScreen_WholeMonitorFromOlderVersionMatchesArea()
+    {
+        var left = MonitorSplit.Parts(Wide(), 50)[0];
+        // Aus 1.0.15 gemerkt: ganzer Monitor mit 3440 × 1392 → jetzt linker Bereich desselben Monitors.
+        Assert.True(MonitorSplit.IsSameScreen("S:DEL:BLS34Z3", new Rectangle(0, 0, 3440, 1392), left, 50));
+        // Bild-neben-Bild-Hälfte → gleich großer Bereich.
+        Assert.True(MonitorSplit.IsSameScreen("S:DEL:BLS34Z3#1", new Rectangle(0, 0, 1720, 1392), left, 50));
+        // Teilung ausgeschaltet: Bereich gemerkt, jetzt ganzer Monitor.
+        Assert.True(MonitorSplit.IsSameScreen("S:DEL:BLS34Z3#2", new Rectangle(1720, 0, 1720, 1392), Wide(), null));
+    }
+
+    [Fact]
+    public void IsSameScreen_OtherMonitorOrResolution()
+    {
+        var left = MonitorSplit.Parts(Wide(), 50)[0];
+        Assert.False(MonitorSplit.IsSameScreen("S:OTHER", new Rectangle(0, 0, 3440, 1392), left, 50));
+        Assert.False(MonitorSplit.IsSameScreen("S:DEL:BLS34Z3", new Rectangle(0, 0, 2560, 1032), left, 50)); // andere Auflösung
+    }
+
+    [Fact]
     public void WithParts_AddsAreasAfterTheirMonitor()
     {
         var all = MonitorSplit.WithParts([Wide()], 50);

@@ -845,7 +845,8 @@ internal sealed class WindowTracker : IDisposable
             var monitor = Reference(physical, snap.FrameRect);
 
             bool otherMonitor = !string.Equals(closed.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
-            if (!otherMonitor && closed.WorkArea == monitor.WorkArea)
+            if ((!otherMonitor && closed.WorkArea == monitor.WorkArea) ||
+                MonitorSplit.IsSameScreen(closed.MonitorId, closed.WorkArea, monitor, SplitPercent))
             {
                 // Gleicher Monitor wie beim Schließen – das Programm hat seine Größe selbst richtig wiederhergestellt.
                 Log.Debug($"{snap.Describe()}: neu geöffnet auf {monitor.DisplayName}, dort zuletzt geschlossen – unverändert");
@@ -1023,7 +1024,7 @@ internal sealed class WindowTracker : IDisposable
 
             bool otherMonitor = !string.Equals(tw.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
             bool otherWorkArea = tw.WorkArea != monitor.WorkArea;
-            if (!otherMonitor && !otherWorkArea)
+            if ((!otherMonitor && !otherWorkArea) || MonitorSplit.IsSameScreen(tw.MonitorId, tw.WorkArea, monitor, SplitPercent))
             {
                 if (squeezed && adjust && snap.FrameRect != tw.Frame)
                 {
@@ -1088,7 +1089,10 @@ internal sealed class WindowTracker : IDisposable
         }
 
         var current = Reference(physical, snap.FrameRect);
-        bool sameMonitor = string.Equals(current.Key, target.Key, StringComparison.OrdinalIgnoreCase);
+        // Gemerkt ist der Monitor; liegt das Fenster schon auf diesem Bildschirm (ganz oder in einem Bereich), gilt die
+        // normale Logik – sie erkennt auch von Windows gestauchte Fenster.
+        if (string.Equals(current.Whole.Key, target.Whole.Key, StringComparison.OrdinalIgnoreCase)) return false;
+        bool sameMonitor = false;
 
         // Normales Fenster: angedockte/Vollbild-Fenster nicht anfassen (volle Höhe nur, wenn nicht erst Windows gestaucht hat).
         if (reason != SkipReason.None || WindowInspector.IsFullScreen(snap, physical.Bounds) ||
@@ -1101,6 +1105,9 @@ internal sealed class WindowTracker : IDisposable
         // nicht-maximierten Zustand aus umgerechnet – Änderungen auf dem anderen Monitor bleiben so erhalten.
         if (!tw.HasNormalFrame) return false;
         var previous = MonitorChange.Of(tw);
+        // Ganzer geteilter Monitor gemerkt (z. B. aus einer älteren Version): Bezugsbereich nach der umgerechneten Größe.
+        if (!target.IsPart && TargetFrame(snap, previous, target, keepPosition: false) is (Rectangle rough, _, _))
+            target = Reference(target, rough);
         if (TargetFrame(snap, previous, target, keepPosition: false) is not (Rectangle targetFrame, string how, var aspect)) return false;
         if (sameMonitor && targetFrame == snap.FrameRect)
         {
