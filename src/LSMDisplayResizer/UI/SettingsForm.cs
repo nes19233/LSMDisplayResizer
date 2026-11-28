@@ -173,7 +173,9 @@ internal sealed class SettingsForm : Form
         Ui.AddRow(general, Ui.Text("Ab einem Seitenverhältnis von 2:1 (z. B. 3440 × 1440) behandelt die App einen Monitor wie zwei: " +
                                    "Fenster werden auf einen Bereich umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → " +
                                    "60 % eines Bereichs). Beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes Fenster auf " +
-                                   "seiner Hälfte: Auf einer Hälfte maximierte Fenster werden im Bereich angedockt und umgekehrt.",
+                                   "seiner Hälfte: Auf einer Hälfte maximierte Fenster werden im Bereich angedockt und umgekehrt. Verschiebt man " +
+                                   "in Windows den Teiler zwischen zwei nebeneinander angedockten Fenstern, folgt die Teilung diesem " +
+                                   "Teiler (je Monitor gemerkt); ändert man den Wert hier, gilt er wieder für alle Monitore.",
             hint: true, indent: 20));
         _chkMaximizeToArea = Ui.Check("Maximieren füllt nur den Bereich unter dem Mauszeiger", indent: 20);
         Ui.AddRow(general, _chkMaximizeToArea);

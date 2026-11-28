@@ -91,7 +91,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (_balloonIsUpdate && _availableUpdate != null) UpdatePrompt.Show(null, _availableUpdate, ExitThread);
         };
 
-        _tracker = new WindowTracker(_monitors, _settings, new WindowMemoryStore(AppInfo.WindowsFile));
+        _tracker = new WindowTracker(_monitors, _settings, new WindowMemoryStore(AppInfo.WindowsFile),
+            new SplitMemory(AppInfo.SplitsFile));
         _tracker.Start();
 
         _wallpaper = new WallpaperService(_monitors, () => _settings);

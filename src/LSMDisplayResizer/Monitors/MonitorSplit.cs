@@ -39,9 +39,9 @@ internal static class MonitorSplit
     /// Virtuelle Bereiche eines Monitors (links, rechts); leer, wenn nicht geteilt wird (<paramref name="leftPercent"/>
     /// null = Teilen ausgeschaltet) oder der Monitor nicht breit genug ist. Geteilt wird der Arbeitsbereich.
     /// </summary>
-    public static IReadOnlyList<MonitorDescriptor> Parts(MonitorDescriptor monitor, int? leftPercent)
+    public static IReadOnlyList<MonitorDescriptor> Parts(MonitorDescriptor monitor, double? leftPercent)
     {
-        if (leftPercent is not int percent || monitor.IsPart || !IsWide(monitor.Bounds) || monitor.WorkArea.Width <= 0)
+        if (leftPercent is not double percent || monitor.IsPart || !IsWide(monitor.Bounds) || monitor.WorkArea.Width <= 0)
             return [];
         percent = Math.Clamp(percent, MinPercent, MaxPercent);
 
@@ -58,15 +58,38 @@ internal static class MonitorSplit
     private static MonitorDescriptor Part(MonitorDescriptor m, int part, Rectangle bounds, Rectangle work) =>
         m with { StableKey = PartKey(m.Key, part), Bounds = bounds, WorkArea = work, Parent = m, Part = part };
 
+    /// <summary>Alle Monitore samt ihrer Bereiche (Teilung je Monitor).</summary>
+    public static List<MonitorDescriptor> WithParts(IEnumerable<MonitorDescriptor> monitors, Func<MonitorDescriptor, double?> leftPercent) =>
+        monitors.SelectMany(m => Parts(m, leftPercent(m)).Prepend(m)).ToList();
+
     /// <summary>Alle Monitore samt ihrer Bereiche.</summary>
-    public static List<MonitorDescriptor> WithParts(IEnumerable<MonitorDescriptor> monitors, int? leftPercent) =>
-        monitors.SelectMany(m => Parts(m, leftPercent).Prepend(m)).ToList();
+    public static List<MonitorDescriptor> WithParts(IEnumerable<MonitorDescriptor> monitors, double? leftPercent) =>
+        WithParts(monitors, _ => leftPercent);
+
+    /// <summary>
+    /// Teiler zwischen zwei nebeneinander angedockten Fenstern: Nutzen beide die volle Höhe, füllen zusammen die Breite des
+    /// Arbeitsbereichs und stoßen aneinander, ist ihre gemeinsame Kante die Teilung (Anteil links in Prozent). Sonst null –
+    /// ebenso, wenn sie außerhalb von <see cref="MinPercent"/>–<see cref="MaxPercent"/> liegt.
+    /// </summary>
+    public static double? DividerPercent(Rectangle work, Rectangle a, Rectangle b)
+    {
+        if (work.Width <= 0) return null;
+        var (left, right) = a.Left <= b.Left ? (a, b) : (b, a);
+        static bool Near(int x, int y) => Math.Abs(x - y) <= Tolerance;
+        bool FullHeight(Rectangle r) => Near(r.Top, work.Top) && Near(r.Bottom, work.Bottom);
+
+        if (!FullHeight(left) || !FullHeight(right)) return null;
+        if (!Near(left.Left, work.Left) || !Near(right.Right, work.Right) || !Near(left.Right, right.Left)) return null;
+        double edge = (left.Right + right.Left) / 2.0;
+        double percent = (edge - work.Left) * 100.0 / work.Width;
+        return percent is >= MinPercent and <= MaxPercent ? percent : null;
+    }
 
     /// <summary>
     /// Bezugsbereich für ein freies Fenster: der Bereich, in dem seine Mitte liegt – sofern das Fenster nicht breiter ist
     /// als dieser Bereich. Breitere Fenster beziehen sich auf den ganzen Monitor.
     /// </summary>
-    public static MonitorDescriptor ForFrame(MonitorDescriptor monitor, Rectangle frame, int? leftPercent)
+    public static MonitorDescriptor ForFrame(MonitorDescriptor monitor, Rectangle frame, double? leftPercent)
     {
         var parts = Parts(monitor, leftPercent);
         if (parts.Count == 0) return monitor;
@@ -76,7 +99,7 @@ internal static class MonitorSplit
     }
 
     /// <summary>Bezugsbereich für ein angedocktes Fenster: der Bereich, der es ganz enthält, sonst der ganze Monitor.</summary>
-    public static MonitorDescriptor ForZone(MonitorDescriptor monitor, Rectangle frame, int? leftPercent) =>
+    public static MonitorDescriptor ForZone(MonitorDescriptor monitor, Rectangle frame, double? leftPercent) =>
         Parts(monitor, leftPercent).FirstOrDefault(p => Rectangle.Inflate(p.WorkArea, Tolerance, Tolerance).Contains(frame))
         ?? monitor;
 
@@ -88,7 +111,7 @@ internal static class MonitorSplit
     /// <param name="oldKey">Gemerkter Monitor bzw. Bereich.</param>
     /// <param name="oldWork">Arbeitsbereich, auf den sich die gemerkte Größe bezog.</param>
     /// <param name="current">Aktueller Monitor bzw. Bereich.</param>
-    public static bool IsSameScreen(string oldKey, Rectangle oldWork, MonitorDescriptor current, int? leftPercent)
+    public static bool IsSameScreen(string oldKey, Rectangle oldWork, MonitorDescriptor current, double? leftPercent)
     {
         var whole = current.Whole;
         bool samePhysical = string.Equals(oldKey, whole.Key, StringComparison.OrdinalIgnoreCase) ||
@@ -100,6 +123,6 @@ internal static class MonitorSplit
     }
 
     /// <summary>Bereich unter einem Punkt (z. B. dem Mauszeiger); null, wenn der Punkt nicht auf einem Bereich liegt.</summary>
-    public static MonitorDescriptor? PartAt(MonitorDescriptor monitor, Point point, int? leftPercent) =>
+    public static MonitorDescriptor? PartAt(MonitorDescriptor monitor, Point point, double? leftPercent) =>
         Parts(monitor, leftPercent).FirstOrDefault(p => p.Bounds.Contains(point));
 }

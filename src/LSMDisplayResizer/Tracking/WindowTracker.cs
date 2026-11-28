@@ -247,6 +247,7 @@ internal sealed class WindowTracker : IDisposable
     private readonly System.Windows.Forms.Timer _debounceTimer;
     private readonly System.Windows.Forms.Timer _cleanupTimer;
     private readonly WindowMemoryStore? _store;
+    private readonly SplitMemory _splits;
     private int _cleanupTicks;
 
     /// <summary>Gemerkte Fensterzustände alle so viele Aufräum-Durchgänge (je 1 min) speichern.</summary>
@@ -277,10 +278,13 @@ internal sealed class WindowTracker : IDisposable
     private bool Frozen => _relayoutPending || _onPlaceholder;
 
     /// <param name="store">Dauerhafte Speicherung der Fensterzustände; null = nur im Arbeitsspeicher.</param>
-    public WindowTracker(MonitorManager monitors, AppSettings settings, WindowMemoryStore? store = null)
+    /// <param name="splits">Vom Windows-Teiler übernommene Monitorteilung; null = nur im Arbeitsspeicher.</param>
+    public WindowTracker(MonitorManager monitors, AppSettings settings, WindowMemoryStore? store = null, SplitMemory? splits = null)
     {
         _monitors = monitors;
         _store = store;
+        _splits = splits ?? new SplitMemory();
+        _splits.Load();
         _settings = settings;
         _excluded = BuildExcludedSet(settings);
         _winEventCallback = OnWinEvent;
@@ -324,6 +328,9 @@ internal sealed class WindowTracker : IDisposable
 
     public void UpdateSettings(AppSettings settings)
     {
+        // Teilung in den Einstellungen geändert: gilt wieder für alle Monitore, übernommene Teiler vergessen.
+        if (settings.SplitLeftPercent != _settings.SplitLeftPercent || settings.SplitWideMonitors != _settings.SplitWideMonitors)
+            _splits.Clear();
         _settings = settings;
         _excluded = BuildExcludedSet(settings);
     }
@@ -766,7 +773,8 @@ internal sealed class WindowTracker : IDisposable
                     // Angedockt: Bereich merken – je Konstellation und als Ausgangsbasis für Monitorwechsel.
                     if (reason == SkipReason.Arranged)
                     {
-                        var area = MonitorSplit.ForZone(monitor, snap.FrameRect, SplitPercent);
+                        LearnDivider(hwnd, monitor, snap.FrameRect);
+                        var area = MonitorSplit.ForZone(monitor, snap.FrameRect, SplitFor(monitor));
                         var zone = DockZone.Of(snap.FrameRect, area.WorkArea);
                         bool changed = tw.Dock != zone || !string.Equals(tw.DockMonitorId, area.Key, StringComparison.OrdinalIgnoreCase);
                         tw.SetDock(area, zone, snap.FrameRect, appDocked);
@@ -846,7 +854,7 @@ internal sealed class WindowTracker : IDisposable
 
             bool otherMonitor = !string.Equals(closed.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
             if ((!otherMonitor && closed.WorkArea == monitor.WorkArea) ||
-                MonitorSplit.IsSameScreen(closed.MonitorId, closed.WorkArea, monitor, SplitPercent))
+                MonitorSplit.IsSameScreen(closed.MonitorId, closed.WorkArea, monitor, SplitFor(monitor)))
             {
                 // Gleicher Monitor wie beim Schließen – das Programm hat seine Größe selbst richtig wiederhergestellt.
                 Log.Debug($"{snap.Describe()}: neu geöffnet auf {monitor.DisplayName}, dort zuletzt geschlossen – unverändert");
@@ -1024,7 +1032,7 @@ internal sealed class WindowTracker : IDisposable
 
             bool otherMonitor = !string.Equals(tw.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
             bool otherWorkArea = tw.WorkArea != monitor.WorkArea;
-            if ((!otherMonitor && !otherWorkArea) || MonitorSplit.IsSameScreen(tw.MonitorId, tw.WorkArea, monitor, SplitPercent))
+            if ((!otherMonitor && !otherWorkArea) || MonitorSplit.IsSameScreen(tw.MonitorId, tw.WorkArea, monitor, SplitFor(monitor)))
             {
                 if (squeezed && adjust && snap.FrameRect != tw.Frame)
                 {
@@ -1128,16 +1136,39 @@ internal sealed class WindowTracker : IDisposable
 
     // --- Breite Monitore und angedockte Fenster --------------------------------------------
 
-    /// <summary>Anteil des linken Bereichs geteilter Monitore; null = breite Monitore nicht teilen.</summary>
-    private int? SplitPercent => _settings.SplitWideMonitors ? _settings.SplitLeftPercent : null;
+    /// <summary>
+    /// Anteil des linken Bereichs eines geteilten Monitors: vom Windows-Teiler übernommen (siehe <see cref="LearnDivider"/>),
+    /// sonst aus den Einstellungen; null = breite Monitore nicht teilen.
+    /// </summary>
+    private double? SplitFor(MonitorDescriptor monitor) =>
+        _settings.SplitWideMonitors ? _splits.Get(monitor.Whole.Key) ?? _settings.SplitLeftPercent : null;
+
+    /// <summary>
+    /// Hat der Benutzer den Windows-Teiler zwischen zwei nebeneinander angedockten Fenstern verschoben, folgt die Teilung des
+    /// Monitors diesem Teiler – für das Umrechnen, „Maximieren auf einen Bereich“ und den Wechsel zu Bild-neben-Bild.
+    /// </summary>
+    private void LearnDivider(IntPtr hwnd, MonitorDescriptor physical, Rectangle frame)
+    {
+        if (!_settings.SplitWideMonitors || physical.IsPart || !MonitorSplit.IsWide(physical.Bounds)) return;
+        foreach (var (other, otherTw) in _windows)
+        {
+            if (other == hwnd || otherTw.Dock == null || otherTw.AppDocked || !IsWindowArranged(other) || IsIconic(other)) continue;
+            if (MonitorSplit.DividerPercent(physical.WorkArea, frame, WindowInspector.GetFrameBounds(other)) is not double percent)
+                continue;
+            if (Math.Abs(percent - (SplitFor(physical) ?? 50)) < 0.5) return;
+            _splits.Set(physical.Key, percent);
+            Log.Info($"Teilung von {physical.DisplayName} folgt dem Windows-Teiler: {percent:0.#} : {100 - percent:0.#}");
+            return;
+        }
+    }
 
     /// <summary>Bezugsbereich eines freien Fensters: bei geteilten breiten Monitoren der Bereich, sonst der Monitor.</summary>
     private MonitorDescriptor Reference(MonitorDescriptor physical, Rectangle frame) =>
-        MonitorSplit.ForFrame(physical, frame, SplitPercent);
+        MonitorSplit.ForFrame(physical, frame, SplitFor(physical));
 
     /// <summary>Monitor oder Bereich mit dieser Kennung in der aktuellen Konstellation.</summary>
     private MonitorDescriptor? FindMonitor(string key) =>
-        MonitorSplit.WithParts(_monitors.GetAll(), SplitPercent)
+        MonitorSplit.WithParts(_monitors.GetAll(), SplitFor)
             .FirstOrDefault(m => string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
@@ -1226,9 +1257,9 @@ internal sealed class WindowTracker : IDisposable
         {
             // Monitor nicht mehr da: auf dem Monitor, auf den Windows das Fenster geschoben hat – bei einem geteilten im
             // Bereich mit derselben Nummer (links/rechts).
-            var parts = MonitorSplit.Parts(physical, SplitPercent);
+            var parts = MonitorSplit.Parts(physical, SplitFor(physical));
             int index = MonitorSplit.PartIndex(last.MonitorId);
-            target = index >= 1 && index <= parts.Count ? parts[index - 1] : MonitorSplit.ForZone(physical, snap.FrameRect, SplitPercent);
+            target = index >= 1 && index <= parts.Count ? parts[index - 1] : MonitorSplit.ForZone(physical, snap.FrameRect, SplitFor(physical));
         }
 
         // Füllte den Bereich ganz aus und landet auf einem ganzen Monitor (z. B. Bild-neben-Bild eingeschaltet): maximieren.
@@ -1301,16 +1332,16 @@ internal sealed class WindowTracker : IDisposable
 
         var physical = _monitors.FromWindow(hwnd);
         if (physical == null) return false;
-        var parts = MonitorSplit.Parts(physical, SplitPercent);
+        var parts = MonitorSplit.Parts(physical, SplitFor(physical));
         if (parts.Count == 0) return false;
 
         // Bereich unter dem Mauszeiger; per Tastatur maximiert (Zeiger woanders): Bereich, in dem das Fenster vorher lag.
-        var area = GetCursorPos(out POINT cursor) ? MonitorSplit.PartAt(physical, new Point(cursor.X, cursor.Y), SplitPercent) : null;
+        var area = GetCursorPos(out POINT cursor) ? MonitorSplit.PartAt(physical, new Point(cursor.X, cursor.Y), SplitFor(physical)) : null;
         if (area == null)
         {
             var before = tw.Dock != null ? tw.DockFrame : tw.Frame;
             var center = new Point(before.Left + before.Width / 2, before.Top + before.Height / 2);
-            area = MonitorSplit.PartAt(physical, center, SplitPercent) ?? parts[0];
+            area = MonitorSplit.PartAt(physical, center, SplitFor(physical)) ?? parts[0];
         }
 
         DockInto(hwnd, snap, tw, area, DockZone.Full, "maximiert");

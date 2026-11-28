@@ -42,7 +42,9 @@ Außerdem:
   desselben Monitors im **Bild-neben-Bild-Modus** – beim Umschalten bleibt jedes Fenster auf seiner Hälfte: Freie Fenster
   behalten Größe und Lage, auf einer Hälfte maximierte werden im entsprechenden Bereich angedockt, und ein Fenster, das
   einen Bereich ganz ausfüllt, wird nach dem Zurückschalten auf seiner Hälfte maximiert. Ein Fenster, das breiter als ein
-  Bereich ist, bezieht sich auf den ganzen Monitor.
+  Bereich ist, bezieht sich auf den ganzen Monitor. Verschiebt man in Windows den **Teiler** zwischen zwei nebeneinander
+  angedockten Fenstern (z. B. auf 60 : 40), folgt die Teilung des Monitors diesem Teiler und wird je Monitor gemerkt;
+  ändert man den Wert in den Einstellungen, gilt er wieder für alle Monitore.
 - Optional (standardmäßig aus): **Maximieren füllt nur den Bereich** unter dem Mauszeiger – über die Schaltfläche wie
   per Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei Umschalt halten ergibt den ganzen Monitor.
   Windows kennt die Bereiche nicht; das Fenster wird kurz ganz maximiert und dann eingepasst. Ein so eingepasstes Fenster
@@ -189,6 +191,7 @@ Alles liegt in `%AppData%\LSM Display Resizer\`:
 |---|---|
 | `settings.json` | Einstellungen (kann bei beendeter App auch von Hand bearbeitet werden) |
 | `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation (bei angedockten Fenstern samt Bereich). Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden. Löschen bei beendeter App = alles vergessen |
+| `splits.json` | vom Windows-Teiler übernommene Teilung breiter Monitore (je Monitor). Löschen = wieder der Wert aus den Einstellungen |
 | `log.txt` | Log, max. ca. 1 MB, danach wird nach `log.old.txt` rotiert; Einträge älter als 30 Tage werden täglich entfernt |
 | `Hintergrund\` | erzeugtes Gesamtbild und Sicherung des vorherigen Hintergrundbilds |
 

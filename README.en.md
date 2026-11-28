@@ -42,7 +42,9 @@ resized by hand every time. LSM Display Resizer does that for you.
   60 % of an area, not 60 % of 3440 pixels. The areas use the same IDs as the two halves of the same monitor in
   **picture-by-picture** mode, so every window stays on its half when you switch: free windows keep size and position,
   windows maximized on a half are snapped into the matching area, and a window that fills an area is maximized on its
-  half when you switch back. A window wider than an area refers to the whole monitor.
+  half when you switch back. A window wider than an area refers to the whole monitor. If you move the Windows
+  **divider** between two windows snapped side by side (e.g. to 60 : 40), the monitor's split follows that divider and is
+  remembered per monitor (`splits.json`); changing the value in the settings applies it to all monitors again.
 - Optional (off by default): **maximize fills only the area** under the mouse pointer – with the button and by
   double-clicking the title bar. Maximizing again or holding Shift fills the whole monitor. Windows doesn't know the
   areas; the window is briefly maximized fully and then fitted. For Windows such a window is a normal window: when you
