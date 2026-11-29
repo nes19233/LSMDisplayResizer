@@ -51,7 +51,10 @@ internal static class EdidReader
             if (edid[off] == 0 && edid[off + 1] == 0 && edid[off + 2] == 0 && edid[off + 3] == 0xFF)
             {
                 string text = System.Text.Encoding.ASCII.GetString(edid, off + 5, 13).Split('\n')[0].Trim();
-                if (text.Length > 0) return $"{manufacturer}:{text}";
+                // "|" und "#" trennen in den Kennungen Konstellationen bzw. Bildhälften – in Seriennummern ersetzen.
+                // Nur Nullen ist ein Platzhalter, kein Unterscheidungsmerkmal.
+                text = text.Replace('|', '_').Replace('#', '_');
+                if (text.Length > 0 && text.Trim('0').Length > 0) return $"{manufacturer}:{text}";
             }
         }
 

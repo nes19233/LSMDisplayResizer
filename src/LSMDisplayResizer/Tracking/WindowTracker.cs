@@ -226,13 +226,24 @@ internal sealed class WindowTracker : IDisposable
 
         public static ClosedWindow FromStored(StoredWindow s) =>
             new(s.MonitorId, s.MonitorName, s.Frame.ToRectangle(), s.WorkArea.ToRectangle(), s.Scale, s.Aspect,
-                (s.Layouts ?? []).ToDictionary(p => p.Key, p => FromStoredLayout(p.Value), StringComparer.OrdinalIgnoreCase),
-                s.LastUsedUtc, s.Last is { } last ? FromStoredLayout(last) : null);
+                ToLayouts(s.Layouts), s.LastUsedUtc, s.Last is { } last ? FromStoredLayout(last) : null);
+
+        /// <summary>Doppelte Schlüssel (z. B. nur in der Groß-/Kleinschreibung verschieden) überschreiben sich, statt zu werfen.</summary>
+        private static Dictionary<string, LayoutEntry> ToLayouts(Dictionary<string, StoredLayout>? stored)
+        {
+            var layouts = new Dictionary<string, LayoutEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in stored ?? [])
+                if (!string.IsNullOrEmpty(key) && value is { MonitorId.Length: > 0 }) layouts[key] = FromStoredLayout(value);
+            return layouts;
+        }
 
         private static StoredLayout ToStoredLayout(LayoutEntry e) => new(e.MonitorId, e.Maximized, e.Dock);
 
         private static LayoutEntry FromStoredLayout(StoredLayout s) => new(s.MonitorId, s.Maximized, s.Dock);
     }
+
+    /// <summary>Höchstzahl gemerkter Monitorkonstellationen je Fenster (die am längsten nicht benutzten fallen heraus).</summary>
+    private const int MaxLayoutsPerWindow = 20;
 
     /// <summary>Höchstzahl gemerkter geschlossener Fenster (älteste fallen heraus).</summary>
     private const int MaxClosedWindows = 200;
@@ -1455,7 +1466,10 @@ internal sealed class WindowTracker : IDisposable
         string key = CurrentConfigKey();
         // Nur merken, wenn der Monitor zur ermittelten Konstellation gehört (Schutz vor Momentaufnahmen mitten im Umbau).
         if (!key.Split('|').Contains(monitor.Whole.Key, StringComparer.OrdinalIgnoreCase)) return;
+        // Neu einfügen = ans Ende (zuletzt benutzt); nur die jüngsten Konstellationen behalten.
+        tw.Layouts.Remove(key);
         tw.Layouts[key] = entry;
+        while (tw.Layouts.Count > MaxLayoutsPerWindow) tw.Layouts.Remove(tw.Layouts.Keys.First());
     }
 
     private void OnCleanupTick()
@@ -1469,17 +1483,30 @@ internal sealed class WindowTracker : IDisposable
     {
         if (_store == null) return;
         var entries = _store.Load(DateTime.UtcNow);
-        foreach (var e in entries) _closed[e.Identity] = ClosedWindow.FromStored(e); // älteste zuerst
-        if (entries.Count > 0) Log.Info($"{entries.Count} gemerkte Fenster geladen");
+        int loaded = 0;
+        foreach (var e in entries) // älteste zuerst
+        {
+            try
+            {
+                _closed[e.Identity] = ClosedWindow.FromStored(e);
+                loaded++;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Gemerkter Zustand von {e.Identity} übersprungen: {ex.Message}");
+            }
+        }
+        if (loaded > 0) Log.Info($"{loaded} gemerkte Fenster geladen");
     }
 
     /// <summary>
     /// Fensterzustände dauerhaft speichern: geschlossene und – als wären sie gerade geschlossen worden – offene Fenster.
-    /// Nicht während einer Anzeigeänderung, dann sind die Zustände eingefroren bzw. von Windows umgeräumt.
+    /// Auch während einer Anzeigeänderung: Dann gilt der eingefrorene Zustand von vorher, den Windows nicht verändert hat –
+    /// so geht beim Abmelden oder Herunterfahren direkt nach dem An-/Abdocken nichts verloren.
     /// </summary>
     private void SaveMemory()
     {
-        if (_store == null || Frozen) return;
+        if (_store == null) return;
         var now = DateTime.UtcNow;
         var entries = _closed.Select(p => p.Value.ToStored(p.Key))
             .Concat(_windows.Values.Where(t => t.Identity.Length > 0 && t.HasNormalFrame)

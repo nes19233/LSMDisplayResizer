@@ -10,7 +10,17 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        using var mutex = new Mutex(initiallyOwned: true, MutexName, out bool createdNew);
+        Mutex mutex;
+        bool createdNew;
+        try
+        {
+            mutex = new Mutex(initiallyOwned: true, MutexName, out createdNew);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return; // läuft bereits mit Administratorrechten – diese Instanz kommt nicht an den Mutex heran
+        }
+        using var _ = mutex;
         if (!createdNew)
         {
             // Beim Autostart (z. B. HKLM- und HKCU-Eintrag gleichzeitig) still beenden,

@@ -32,7 +32,9 @@ internal static class MonitorSplit
     public static int PartIndex(string key)
     {
         int hash = key.LastIndexOf('#');
-        return hash >= 0 && int.TryParse(key.AsSpan(hash + 1), out int n) && n > 0 ? n : 0;
+        // "S:DEL:#12345" ist eine numerische Seriennummer, keine Bereichsnummer.
+        if (hash <= 0 || key[hash - 1] == ':') return 0;
+        return int.TryParse(key.AsSpan(hash + 1), out int n) && n > 0 ? n : 0;
     }
 
     /// <summary>

@@ -104,12 +104,9 @@ internal sealed class MonitorManager
             if (_identities.TryGetValue(gdiDeviceName, out var found)) return found;
         }
 
-        Identity identity = ReadIdentity(gdiDeviceName);
-        lock (_sync)
-        {
-            _identities[gdiDeviceName] = identity;
-        }
-        return identity;
+        // Nicht zwischenspeichern: Ohne die anderen Monitore fehlt die stabile Kennung (Monitore wurden gerade umgebaut) –
+        // beim nächsten Abruf erneut versuchen.
+        return ReadIdentity(gdiDeviceName);
     }
 
     private static Dictionary<string, Identity> ReadAllIdentities()

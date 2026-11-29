@@ -251,7 +251,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         settings.Normalize();
         bool languageChanged = settings.Language != _settings.Language;
         _settings = settings;
-        bool saved = _store.Save(settings);
+        bool saved = _store.Save(settings, userInitiated: true);
         Log.VerboseEnabled = settings.VerboseLog;
         if (languageChanged)
         {

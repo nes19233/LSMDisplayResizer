@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Text.Json;
 using LSMDisplayResizer.Logging;
+using LSMDisplayResizer.Settings;
 
 namespace LSMDisplayResizer.Tracking;
 
@@ -53,29 +54,103 @@ internal sealed class WindowMemoryStore(string filePath)
 
     public string FilePath { get; } = filePath;
 
+    /// <summary>
+    /// Die Datei war beim Laden gesperrt (nicht kaputt): Beim nächsten Speichern wird ihr Inhalt erst eingelesen und mit dem
+    /// aktuellen Stand zusammengeführt, statt sie durch einen leeren Stand zu ersetzen.
+    /// </summary>
+    private bool _mergeOnSave;
+
     public List<StoredWindow> Load(DateTime nowUtc)
     {
+        if (!File.Exists(FilePath)) return [];
+        string json;
         try
         {
-            if (!File.Exists(FilePath)) return [];
-            var entries = JsonSerializer.Deserialize<List<StoredWindow>>(File.ReadAllText(FilePath), JsonOptions) ?? [];
-            return Prune(entries.Where(IsValid), nowUtc);
+            json = SafeFile.ReadAllText(FilePath);
         }
         catch (Exception ex)
         {
-            Log.Warn($"Gemerkte Fenster konnten nicht gelesen werden ({FilePath}) – es wird ohne begonnen: {ex.Message}");
+            _mergeOnSave = true;
+            Log.Warn($"Gemerkte Fenster konnten nicht gelesen werden ({FilePath}, {ex.Message}) – die Datei bleibt erhalten " +
+                     "und wird beim nächsten Speichern übernommen");
             return [];
         }
+
+        if (TryParse(json, nowUtc, out var entries, out string? error)) return entries;
+
+        // Kaputt: aus der Sicherung der vorherigen Fassung laden, die kaputte Datei zur Untersuchung aufheben.
+        Log.Warn($"Gemerkte Fenster sind beschädigt ({FilePath}): {error}");
+        TryCopy(FilePath, FilePath + ".defekt");
+        string backup = SafeFile.BackupPath(FilePath);
+        try
+        {
+            if (File.Exists(backup) && TryParse(SafeFile.ReadAllText(backup), nowUtc, out var fromBackup, out _))
+            {
+                Log.Info($"Gemerkte Fenster aus der Sicherung geladen ({fromBackup.Count})");
+                return fromBackup;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Sicherung der gemerkten Fenster nicht lesbar: {ex.Message}");
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// Liest die Einträge einzeln: Ein unbrauchbarer Eintrag (von Hand bearbeitet, andere Version) wird übersprungen, statt
+    /// die ganze Datei zu verwerfen. false nur, wenn die Datei als Ganzes kein JSON-Array ist.
+    /// </summary>
+    internal static bool TryParse(string json, DateTime nowUtc, out List<StoredWindow> entries, out string? error)
+    {
+        entries = [];
+        error = null;
+        List<JsonElement>? elements;
+        try
+        {
+            elements = JsonSerializer.Deserialize<List<JsonElement>>(json, JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+
+        var valid = new List<StoredWindow>();
+        int skipped = 0;
+        foreach (var element in elements ?? [])
+        {
+            try
+            {
+                if (element.Deserialize<StoredWindow>(JsonOptions) is { } e && IsValid(e)) valid.Add(e);
+                else skipped++;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException)
+            {
+                skipped++;
+            }
+        }
+        if (skipped > 0) Log.Warn($"{skipped} unbrauchbare(r) Eintrag/Einträge in den gemerkten Fenstern übersprungen");
+        entries = Prune(valid, nowUtc);
+        return true;
     }
 
     public bool Save(IEnumerable<StoredWindow> entries, DateTime nowUtc)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            string tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(Prune(entries, nowUtc), JsonOptions));
-            File.Move(tmp, FilePath, overwrite: true);
+            var list = entries.ToList();
+            if (_mergeOnSave && File.Exists(FilePath))
+            {
+                // Beim Start gesperrt: Einträge aus der Datei, die es im aktuellen Stand nicht gibt, behalten.
+                if (TryParse(SafeFile.ReadAllText(FilePath), nowUtc, out var onDisk, out _))
+                {
+                    var known = list.Select(e => e.Identity).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    list.AddRange(onDisk.Where(e => !known.Contains(e.Identity)));
+                }
+                _mergeOnSave = false;
+            }
+            SafeFile.WriteAllText(FilePath, JsonSerializer.Serialize(Prune(list, nowUtc), JsonOptions));
             return true;
         }
         catch (Exception ex)
@@ -104,5 +179,18 @@ internal sealed class WindowMemoryStore(string filePath)
 
     private static bool IsValid(StoredWindow e) =>
         !string.IsNullOrEmpty(e.Identity) && !string.IsNullOrEmpty(e.MonitorId) && e.Frame is { Width: > 0, Height: > 0 } &&
-        e.WorkArea is { Width: > 0, Height: > 0 };
+        e.WorkArea is { Width: > 0, Height: > 0 } && double.IsFinite(e.Scale) && e.Scale is >= 0.25 and <= 8 &&
+        (e.Layouts == null || e.Layouts.All(p => !string.IsNullOrEmpty(p.Key) && p.Value is { MonitorId.Length: > 0 }));
+
+    private static void TryCopy(string from, string to)
+    {
+        try
+        {
+            File.Copy(from, to, overwrite: true);
+        }
+        catch
+        {
+            // egal – nur zur Untersuchung
+        }
+    }
 }

@@ -34,7 +34,7 @@ internal sealed class SplitMemory(string? filePath = null)
         try
         {
             if (!File.Exists(filePath)) return;
-            var loaded = JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(filePath)) ?? [];
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, double>>(Settings.SafeFile.ReadAllText(filePath)) ?? [];
             foreach (var (key, percent) in loaded)
                 if (!string.IsNullOrEmpty(key) && percent is >= Monitors.MonitorSplit.MinPercent and <= Monitors.MonitorSplit.MaxPercent)
                     _splits[key] = percent;
@@ -50,10 +50,7 @@ internal sealed class SplitMemory(string? filePath = null)
         if (filePath == null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-            string tmp = filePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_splits, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(tmp, filePath, overwrite: true);
+            Settings.SafeFile.WriteAllText(filePath, JsonSerializer.Serialize(_splits, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex)
         {
