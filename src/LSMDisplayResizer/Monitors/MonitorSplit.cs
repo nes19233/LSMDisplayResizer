@@ -120,8 +120,10 @@ internal static class MonitorSplit
                             string.Equals(oldKey, PartKey(whole.Key, 1), StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(oldKey, PartKey(whole.Key, 2), StringComparison.OrdinalIgnoreCase);
         if (!samePhysical) return false;
+        // Ganzer Arbeitsbereich oder ein Streifen in voller Höhe daraus – bei jeder Teilung, auch nachdem sie geändert oder
+        // ausgeschaltet wurde. Die Pixel bleiben dieselben.
         return oldWork == current.WorkArea || oldWork == whole.WorkArea ||
-               Parts(whole, leftPercent ?? 50).Any(p => p.WorkArea == oldWork);
+               (whole.WorkArea.Contains(oldWork) && oldWork.Top == whole.WorkArea.Top && oldWork.Height == whole.WorkArea.Height);
     }
 
     /// <summary>
@@ -130,11 +132,12 @@ internal static class MonitorSplit
     /// Bereich, in dem <paramref name="point"/> liegt (Mauszeiger bzw. Mitte des Fensters). So bleibt das Verhältnis
     /// erhalten: 80 % eines Bereichs werden nie 80 % des ganzen breiten Monitors.
     /// </summary>
-    /// <param name="oldWork">Arbeitsbereich, auf den sich die gemerkte Größe bezog.</param>
-    public static MonitorDescriptor AreaFor(MonitorDescriptor monitor, Rectangle oldWork, Point point, double? leftPercent)
+    /// <param name="wholeWide">Die Größe bezog sich auf einen ganzen breiten Monitor – auch wenn sie inzwischen auf einen
+    /// anderen (z. B. den Laptop) umgerechnet wurde.</param>
+    public static MonitorDescriptor AreaFor(MonitorDescriptor monitor, bool wholeWide, Point point, double? leftPercent)
     {
         var parts = Parts(monitor, leftPercent);
-        if (parts.Count == 0 || IsWideWorkArea(oldWork)) return monitor;
+        if (parts.Count == 0 || wholeWide) return monitor;
         return parts.FirstOrDefault(p => point.X < p.WorkArea.Right) ?? parts[^1];
     }
 

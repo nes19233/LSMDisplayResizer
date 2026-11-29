@@ -50,6 +50,13 @@ internal sealed class WindowTracker : IDisposable
         /// <summary>Physischer Monitor zu <see cref="MonitorId"/> (bei einem Bereich der ganze Monitor).</summary>
         public string PhysicalId = string.Empty;
 
+        /// <summary>
+        /// Die freie Größe bezieht sich auf einen ganzen breiten Monitor (Fenster breiter als ein Bereich). Bleibt erhalten,
+        /// wenn sie auf einen normalen Monitor (Laptop) umgerechnet wird – zurück auf dem breiten Monitor gilt wieder der
+        /// ganze Monitor statt eines Bereichs (siehe <see cref="MonitorSplit.AreaFor"/>).
+        /// </summary>
+        public bool WholeWide;
+
         /// <summary>Sichtbarer Rahmen im letzten normalen Zustand (nicht maximiert/angeordnet).</summary>
         public Rectangle Frame;
 
@@ -150,6 +157,7 @@ internal sealed class WindowTracker : IDisposable
             WorkArea = closed.WorkArea;
             Scale = closed.Scale;
             Aspect = closed.Aspect;
+            WholeWide = closed.IsWholeWide;
             HasNormalFrame = true;
             WasMaxOrMin = false;
         }
@@ -169,6 +177,8 @@ internal sealed class WindowTracker : IDisposable
             MonitorId = monitor.Key;
             MonitorName = monitor.DisplayName;
             PhysicalId = monitor.Whole.Key;
+            if (monitor.IsPart) WholeWide = false;
+            else if (MonitorSplit.IsWide(monitor.Bounds)) WholeWide = true;
             Frame = f;
             WorkArea = monitor.WorkArea;
             Scale = monitor.Scale;
@@ -202,6 +212,18 @@ internal sealed class WindowTracker : IDisposable
         public bool IsArranged => Maximized || Dock != null;
     }
 
+    /// <summary>
+    /// Größenänderung statt Verschieben: Größe anders, aber links oder rechts und oben oder unten eine Kante an derselben
+    /// Stelle (beim Verschieben auf einen Monitor mit anderer Skalierung ändert sich die Größe ebenfalls, aber alle Kanten).
+    /// </summary>
+    internal static bool IsResize(Rectangle start, Rectangle end, int tolerance = 2)
+    {
+        if (start.Width <= 0 || start.Size == end.Size) return false;
+        static bool Near(int a, int b, int t) => Math.Abs(a - b) <= t;
+        return (Near(start.Left, end.Left, tolerance) || Near(start.Right, end.Right, tolerance)) &&
+               (Near(start.Top, end.Top, tolerance) || Near(start.Bottom, end.Bottom, tolerance));
+    }
+
     /// <summary>Zwei Rahmen sind praktisch gleich (Ränder, Rundung).</summary>
     private static bool IsNear(Rectangle a, Rectangle b, int tolerance = 8) =>
         Math.Abs(a.Left - b.Left) <= tolerance && Math.Abs(a.Top - b.Top) <= tolerance &&
@@ -212,21 +234,26 @@ internal sealed class WindowTracker : IDisposable
     /// Monitorkonstellation. Wird dauerhaft gespeichert (siehe <see cref="WindowMemoryStore"/>).
     /// </summary>
     /// <param name="Last">Anordnung beim Schließen (frei, maximiert, angedockt) – siehe <see cref="TryReopenArranged"/>.</param>
+    /// <param name="WholeWide">Siehe <see cref="TrackedWindow.WholeWide"/>; null = unbekannt (ältere Datei).</param>
     private sealed record ClosedWindow(string MonitorId, string MonitorName, Rectangle Frame, Rectangle WorkArea, double Scale,
-        double? Aspect, IReadOnlyDictionary<string, LayoutEntry> Layouts, DateTime LastUsedUtc, LayoutEntry? Last = null)
+        double? Aspect, IReadOnlyDictionary<string, LayoutEntry> Layouts, DateTime LastUsedUtc, LayoutEntry? Last = null,
+        bool? WholeWide = null)
     {
+        /// <summary>Bezog sich die Größe auf einen ganzen breiten Monitor? Bei älteren Dateien am Arbeitsbereich erkannt.</summary>
+        public bool IsWholeWide => WholeWide ?? MonitorSplit.IsWideWorkArea(WorkArea);
+
         public static ClosedWindow Of(TrackedWindow tw, DateTime nowUtc) =>
             new(tw.MonitorId, tw.MonitorName, tw.Frame, tw.WorkArea, tw.Scale, tw.Aspect,
-                new Dictionary<string, LayoutEntry>(tw.Layouts, StringComparer.OrdinalIgnoreCase), nowUtc, tw.Last);
+                new Dictionary<string, LayoutEntry>(tw.Layouts, StringComparer.OrdinalIgnoreCase), nowUtc, tw.Last, tw.WholeWide);
 
         public StoredWindow ToStored(string identity) =>
             new(identity, MonitorId, MonitorName, StoredRect.From(Frame), StoredRect.From(WorkArea), Scale, Aspect,
                 Layouts.ToDictionary(p => p.Key, p => ToStoredLayout(p.Value)), LastUsedUtc,
-                Last is { } last ? ToStoredLayout(last) : null);
+                Last is { } last ? ToStoredLayout(last) : null, WholeWide);
 
         public static ClosedWindow FromStored(StoredWindow s) =>
             new(s.MonitorId, s.MonitorName, s.Frame.ToRectangle(), s.WorkArea.ToRectangle(), s.Scale, s.Aspect,
-                ToLayouts(s.Layouts), s.LastUsedUtc, s.Last is { } last ? FromStoredLayout(last) : null);
+                ToLayouts(s.Layouts), s.LastUsedUtc, s.Last is { } last ? FromStoredLayout(last) : null, s.WholeWide);
 
         /// <summary>Doppelte Schlüssel (z. B. nur in der Groß-/Kleinschreibung verschieden) überschreiben sich, statt zu werfen.</summary>
         private static Dictionary<string, LayoutEntry> ToLayouts(Dictionary<string, StoredLayout>? stored)
@@ -298,6 +325,8 @@ internal sealed class WindowTracker : IDisposable
     private int _adjustedThisChange;
     /// <summary>Letzte fremde Fensterbewegung (eigene Anpassungen zählen nicht).</summary>
     private DateTime _lastLocationEvent = DateTime.MinValue;
+    /// <summary>Während einer Anzeigeänderung vom Benutzer mit der Maus bewegte Fenster – werden danach nicht zurückgesetzt.</summary>
+    private readonly HashSet<IntPtr> _userMovedDuringChange = [];
     /// <summary>Während einer Anzeigeänderung bewegte Fenster und Zeitpunkt ihrer letzten Bewegung.</summary>
     private readonly Dictionary<IntPtr, DateTime> _movedDuringChange = [];
     /// <summary>
@@ -478,6 +507,15 @@ internal sealed class WindowTracker : IDisposable
         var physical = _monitors.FromWindow(hwnd);
         if (physical == null) return;
 
+        // Während einer Anzeigeänderung (auch nur Entsperren/Standby) zieht der Benutzer selbst: dieses Fenster danach nicht
+        // zurücksetzen, und den Zustand mitten im Umbau nicht als Ausgangsbasis merken.
+        if (Frozen)
+        {
+            _userMovedDuringChange.Add(hwnd);
+            if (_windows.TryGetValue(hwnd, out var frozenTw)) frozenTw.InMoveSize = true;
+            return;
+        }
+
         // Ausgangszustand vor dem Ziehen. Bei angedockten Fenstern und solchen mit voller Höhe bleibt der letzte normale
         // Rahmen – zieht man sie heraus, bekommen sie ihn umgerechnet zurück (siehe UndockByDrag).
         var tw = GetOrAdd(hwnd, firstSeen: DateTime.MinValue, snap);
@@ -520,8 +558,8 @@ internal sealed class WindowTracker : IDisposable
             known.DockedAtDragStart = null;
         }
 
-        if (reason == SkipReason.Maximized && snap != null && trigger == Trigger.Location && known != null &&
-            TryMaximizeToArea(hwnd, snap, known))
+        if (reason == SkipReason.Maximized && snap != null && trigger is Trigger.Location or Trigger.Drag && known != null &&
+            TryMaximizeToArea(hwnd, snap, known, byDrag: trigger == Trigger.Drag))
         {
             return;
         }
@@ -581,6 +619,15 @@ internal sealed class WindowTracker : IDisposable
         // SettleAfterDisplayChange passt anschließend alle Fenster an. Ebenso, solange nur eine Ersatzanzeige aktiv ist.
         if (Frozen) return;
 
+        // Größe mit der Maus am Rand geändert (eine Kante blieb stehen): Das ist die Größe, die der Benutzer will – übernehmen,
+        // nie umrechnen (auch nicht, wenn das Fenster vorher angedockt war oder von einem anderen Monitor kam).
+        if (trigger == Trigger.Drag && IsResize(tw.DragStartFrame, snap.FrameRect))
+        {
+            tw.Record(monitor, snap.FrameRect);
+            RememberLayout(tw, monitor, maximized: false);
+            return;
+        }
+
         // Vergleich mit dem Monitor des letzten normalen Zustands (siehe TrackedWindow).
         bool monitorChanged = tw.HasNormalFrame &&
                               !string.Equals(tw.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
@@ -631,10 +678,12 @@ internal sealed class WindowTracker : IDisposable
 
     /// <summary>Zustand des Fensters auf dem vorherigen Monitor.</summary>
     /// <param name="Aspect">Ursprüngliches Seitenverhältnis, falls die Höhe zuvor gekürzt wurde (siehe <see cref="TrackedWindow.Aspect"/>).</param>
+    /// <param name="WholeWide">Größe bezog sich auf einen ganzen breiten Monitor (siehe <see cref="TrackedWindow.WholeWide"/>).</param>
     private readonly record struct MonitorChange(string OldMonitorName, Rectangle OldWorkArea, Rectangle OldFrame, double OldScale,
-        double? Aspect = null)
+        double? Aspect = null, bool WholeWide = false)
     {
-        public static MonitorChange Of(TrackedWindow tw) => new(tw.MonitorName, tw.WorkArea, tw.Frame, tw.Scale, tw.Aspect);
+        public static MonitorChange Of(TrackedWindow tw) =>
+            new(tw.MonitorName, tw.WorkArea, tw.Frame, tw.Scale, tw.Aspect, tw.WholeWide);
 
         public double IntendedAspect => Aspect ?? SizeCalculator.AspectOf(OldFrame.Size);
     }
@@ -745,6 +794,8 @@ internal sealed class WindowTracker : IDisposable
             return;
         }
 
+        // Vor dem Verschieben: Ereignisse, die schon währenddessen eintreffen, sind eigene.
+        if (tw != null) tw.SuppressUntil = DateTime.UtcNow + OwnChangeSuppression;
         MoveResult result = WindowMover.Move(window.Handle, targetFrame);
 
         if (tw != null)
@@ -788,8 +839,9 @@ internal sealed class WindowTracker : IDisposable
             {
                 bool isNew = !_windows.ContainsKey(hwnd);
                 var tw = GetOrAdd(hwnd, trigger == Trigger.Snapshot ? DateTime.MinValue : DateTime.UtcNow, snap);
-                // Maximiert geöffnet: kann ein Programm sein, das zuletzt in einem Bereich angedockt war (siehe CheckReopened).
-                if (isNew && reason == SkipReason.Maximized) ScheduleReopenCheck(hwnd, tw, DateTime.UtcNow);
+                // Maximiert oder in voller Höhe geöffnet: kann ein Programm sein, das angedockt geschlossen wurde und mit der
+                // angedockten Größe wieder aufgeht (siehe CheckReopened).
+                if (isNew && reason is SkipReason.Maximized or SkipReason.FullHeight) ScheduleReopenCheck(hwnd, tw, DateTime.UtcNow);
                 // Eingefroren (Anzeigeänderung/Ersatzanzeige): Zustand von vorher behalten – Windows staucht beim
                 // Umräumen Fenster auf volle Höhe, das ist kein Andocken durch den Benutzer.
                 if (!Frozen)
@@ -914,7 +966,8 @@ internal sealed class WindowTracker : IDisposable
                 return;
             }
 
-            var previous = new MonitorChange(closed.MonitorName, closed.WorkArea, closed.Frame, closed.Scale, closed.Aspect);
+            var previous = new MonitorChange(closed.MonitorName, closed.WorkArea, closed.Frame, closed.Scale, closed.Aspect,
+                closed.IsWholeWide);
             OnMonitorChanged(snap, previous, ConversionTarget(monitor, previous, snap.FrameRect), byDrag: false, tw,
                 " (neu geöffnet, dort zuletzt geschlossen)");
         }
@@ -1002,6 +1055,7 @@ internal sealed class WindowTracker : IDisposable
         {
             if (AdjustAfterDisplayChange(hwnd, adjust)) _adjustedThisChange++;
         }
+        _userMovedDuringChange.Clear();
 
         string how = calm ? "alle Fenster ruhen" : "Höchstdauer erreicht";
         Log.Info(adjust
@@ -1023,6 +1077,13 @@ internal sealed class WindowTracker : IDisposable
             if (reason == SkipReason.Invalid)
             {
                 Forget(hwnd);
+                return false;
+            }
+
+            // Vom Benutzer währenddessen verschoben: nichts zurücksetzen, nach dem Umbau nur den Stand übernehmen.
+            if (_userMovedDuringChange.Contains(hwnd))
+            {
+                if (!Frozen) Process(hwnd, Trigger.Snapshot);
                 return false;
             }
 
@@ -1162,7 +1223,7 @@ internal sealed class WindowTracker : IDisposable
             var old = previous.OldWorkArea;
             double relX = (previous.OldFrame.Left + previous.OldFrame.Width / 2.0 - old.Left) / old.Width;
             var center = new Point(target.WorkArea.Left + (int)(relX * target.WorkArea.Width), target.WorkArea.Top);
-            target = MonitorSplit.AreaFor(target, old, center, SplitFor(target));
+            target = MonitorSplit.AreaFor(target, previous.WholeWide, center, SplitFor(target));
         }
         if (TargetFrame(snap, previous, target, keepPosition: false) is not (Rectangle targetFrame, string how, var aspect)) return false;
         if (sameMonitor && targetFrame == snap.FrameRect)
@@ -1224,13 +1285,20 @@ internal sealed class WindowTracker : IDisposable
     {
         var whole = current.Whole;
         var center = new Point(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2);
-        return MonitorSplit.AreaFor(whole, previous.OldWorkArea, center, SplitFor(whole));
+        return MonitorSplit.AreaFor(whole, previous.WholeWide, center, SplitFor(whole));
     }
 
     /// <summary>Monitor oder Bereich mit dieser Kennung in der aktuellen Konstellation.</summary>
-    private MonitorDescriptor? FindMonitor(string key) =>
-        MonitorSplit.WithParts(_monitors.GetAll(), SplitFor)
-            .FirstOrDefault(m => string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
+    private MonitorDescriptor? FindMonitor(string key)
+    {
+        var all = _monitors.GetAll();
+        var found = MonitorSplit.WithParts(all, SplitFor).FirstOrDefault(m => string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
+        if (found != null || _settings.SplitWideMonitors) return found;
+        // Teilung ausgeschaltet, aber ein Bereich gemerkt: den Bereich mit der zuletzt gültigen Teilung nachbilden, damit
+        // ein dort angedocktes Fenster an derselben Stelle bleibt (statt seinen Anteil auf den ganzen Monitor zu beziehen).
+        return MonitorSplit.WithParts(all, m => _splits.Get(m.Key) ?? _settings.SplitLeftPercent)
+            .FirstOrDefault(m => m.IsPart && string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>
     /// Setzt ein Fenster angedockt in <paramref name="zone"/> von <paramref name="area"/> (ein maximiertes wird dabei
@@ -1272,10 +1340,19 @@ internal sealed class WindowTracker : IDisposable
     private bool MaximizeOn(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, MonitorDescriptor target, string context)
     {
         double? normalAspect = tw.HasNormalFrame && _settings.PercentKeepAspectRatio ? tw.IntendedAspect : null;
+        // Wiederherstellungsgröße auf den Bereich beziehen, in dem das Fenster liegt (nicht auf den ganzen breiten Monitor –
+        // sonst würde ein 60-%-Fenster vom Laptop beim Verkleinern 60 % von 3440 Pixeln).
+        var area = target;
+        if (tw.HasNormalFrame && !target.IsPart && tw.WorkArea.Width > 0)
+        {
+            double relX = (tw.Frame.Left + tw.Frame.Width / 2.0 - tw.WorkArea.Left) / tw.WorkArea.Width;
+            var center = new Point(target.WorkArea.Left + (int)(relX * target.WorkArea.Width), target.WorkArea.Top);
+            area = MonitorSplit.AreaFor(target, tw.WholeWide, center, SplitFor(target));
+        }
         Rectangle normal = tw.HasNormalFrame
-            ? SizeCalculator.Percent(tw.WorkArea, tw.Frame, target.WorkArea, tw.Frame, keepCurrentPosition: false,
-                _settings.PercentHeightScaling / 100.0, tw.Scale, target.Scale, _settings.PercentKeepAspectRatio, normalAspect)
-            : Rectangle.Inflate(target.WorkArea, -target.WorkArea.Width / 8, -target.WorkArea.Height / 8);
+            ? SizeCalculator.Percent(tw.WorkArea, tw.Frame, area.WorkArea, tw.Frame, keepCurrentPosition: false,
+                _settings.PercentHeightScaling / 100.0, tw.Scale, area.Scale, _settings.PercentKeepAspectRatio, normalAspect)
+            : Rectangle.Inflate(area.WorkArea, -area.WorkArea.Width / 8, -area.WorkArea.Height / 8);
 
         tw.SuppressUntil = DateTime.UtcNow + TimeSpan.FromSeconds(2);
         bool ok = WindowMover.MoveMaximized(hwnd, normal);
@@ -1285,7 +1362,7 @@ internal sealed class WindowTracker : IDisposable
             return false;
         }
 
-        tw.Record(target, normal);
+        tw.Record(area, normal);
         tw.KeepAspect(normalAspect, normal.Size);
         tw.WasNormal = false;
         RememberLayout(tw, target.Whole, maximized: true, own: true);
@@ -1350,8 +1427,16 @@ internal sealed class WindowTracker : IDisposable
         if (closed.Last is not { IsArranged: true } && !maximizedNow) return false;
         const string context = "neu geöffnet";
 
-        // Bekannte Konstellation: dort zuletzt maximiert oder angedockt → wieder so.
-        LayoutEntry? known = _settings.RestoreLayoutPerConfiguration && tw.Layouts.TryGetValue(CurrentConfigKey(), out var e) ? e : null;
+        // Nur, wenn das neue Fenster zu dem geschlossenen passt (seine freie Größe, die angedockte volle Höhe oder maximiert) –
+        // nicht für ein ganz anderes Fenster desselben Programms.
+        bool plausible = maximizedNow || WindowInspector.SpansFullHeight(snap.FrameRect, physical.WorkArea) ||
+                         SizeMatches(snap.FrameRect.Size, closed.Frame.Size, closed.Scale > 0 ? physical.Scale / closed.Scale : 1.0,
+                             physical.WorkArea.Size);
+        if (!plausible) return false;
+
+        // Bekannte Konstellation: dort zuletzt maximiert oder angedockt → wieder so. Aus dem geschlossenen Fenster – der
+        // Eintrag des neuen Fensters beschreibt nur, wie es gerade aufgegangen ist.
+        LayoutEntry? known = _settings.RestoreLayoutPerConfiguration && closed.Layouts.TryGetValue(CurrentConfigKey(), out var e) ? e : null;
         if (known is { Maximized: true } max && FindMonitor(max.MonitorId) is { } maxTarget)
         {
             if (maximizedNow && string.Equals(physical.Key, maxTarget.Whole.Key, StringComparison.OrdinalIgnoreCase)) return true;
@@ -1408,7 +1493,7 @@ internal sealed class WindowTracker : IDisposable
         var point = hasCursor && physical.Bounds.Contains(cursor.X, cursor.Y)
             ? new Point(cursor.X, cursor.Y)
             : new Point(snap.FrameRect.Left + snap.FrameRect.Width / 2, snap.FrameRect.Top + snap.FrameRect.Height / 2);
-        var target = MonitorSplit.AreaFor(physical, previous.OldWorkArea, point, SplitFor(physical));
+        var target = MonitorSplit.AreaFor(physical, previous.WholeWide, point, SplitFor(physical));
         if (TargetFrame(snap, previous, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
 
         // Mauszeiger an derselben relativen Stelle der Titelleiste halten.
@@ -1429,7 +1514,8 @@ internal sealed class WindowTracker : IDisposable
     /// Bereich unter dem Mauszeiger. Füllte es schon einen Bereich aus (zweites Maximieren) oder wird Umschalt gehalten,
     /// bleibt es über den ganzen Monitor maximiert. Rückgabe: erledigt.
     /// </summary>
-    private bool TryMaximizeToArea(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw)
+    /// <param name="byDrag">Per Ziehen an den oberen Rand maximiert: Bereich unter dem Mauszeiger.</param>
+    private bool TryMaximizeToArea(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, bool byDrag = false)
     {
         if (!_settings.MaximizeToSplitArea || !_settings.Enabled || Frozen || DateTime.UtcNow < tw.SuppressUntil) return false;
         if (tw.Last is not { Maximized: false } last || last.Dock is { IsFull: true }) return false;
@@ -1440,11 +1526,14 @@ internal sealed class WindowTracker : IDisposable
         var parts = MonitorSplit.Parts(physical, SplitFor(physical));
         if (parts.Count == 0) return false;
 
-        // Bereich unter dem Mauszeiger; per Tastatur maximiert (Zeiger woanders): Bereich, in dem das Fenster vorher lag.
-        var area = GetCursorPos(out POINT cursor) ? MonitorSplit.PartAt(physical, new Point(cursor.X, cursor.Y), SplitFor(physical)) : null;
+        // Schaltfläche/Doppelklick: Bereich unter dem Mauszeiger (der auf der Titelleiste des Fensters liegt). Per Tastatur
+        // (Win+Pfeil oben – Zeiger irgendwo): Bereich, in dem das Fenster vorher lag.
+        var before = tw.Dock != null ? tw.DockFrame : tw.Frame;
+        MonitorDescriptor? area = null;
+        if (GetCursorPos(out POINT cursor) && (byDrag || before.Contains(cursor.X, cursor.Y)))
+            area = MonitorSplit.PartAt(physical, new Point(cursor.X, cursor.Y), SplitFor(physical));
         if (area == null)
         {
-            var before = tw.Dock != null ? tw.DockFrame : tw.Frame;
             var center = new Point(before.Left + before.Width / 2, before.Top + before.Height / 2);
             area = MonitorSplit.PartAt(physical, center, SplitFor(physical)) ?? parts[0];
         }

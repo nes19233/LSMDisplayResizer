@@ -142,8 +142,17 @@ internal static class WindowInspector
         return Math.Abs(frame.Top - workArea.Top) <= tolerance && Math.Abs(frame.Bottom - workArea.Bottom) <= tolerance;
     }
 
+    /// <summary>
+    /// Vollbild: Fenster- oder sichtbarer Rahmen entspricht dem ganzen Monitor (ein paar Pixel Toleranz). Ein normales Fenster,
+    /// das nur größer als der Monitor ist (z. B. mit der Größe eines anderen Monitors wiederhergestellt), zählt nicht – das
+    /// soll ja gerade eingepasst werden.
+    /// </summary>
     public static bool IsFullScreen(WindowSnapshot window, Rectangle monitorBounds) =>
-        window.WindowRect.Contains(monitorBounds) || window.FrameRect.Contains(monitorBounds);
+        Matches(window.FrameRect, monitorBounds) || Matches(window.WindowRect, monitorBounds);
+
+    private static bool Matches(Rectangle r, Rectangle bounds, int tolerance = 8) =>
+        r.Contains(bounds) && r.Left >= bounds.Left - tolerance && r.Top >= bounds.Top - tolerance &&
+        r.Right <= bounds.Right + tolerance && r.Bottom <= bounds.Bottom + tolerance;
 
     public static bool IsCloaked(IntPtr hwnd) =>
         DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0;

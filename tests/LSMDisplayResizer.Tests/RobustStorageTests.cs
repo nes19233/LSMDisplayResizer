@@ -112,6 +112,26 @@ public sealed class RobustStorageTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, 0, 1200, 800, 0, 0, 1400, 900, true)]        // rechts unten aufgezogen
+    [InlineData(100, 100, 1200, 800, 50, 100, 1250, 800, true)]  // links aufgezogen (rechte Kante bleibt)
+    [InlineData(100, 100, 1200, 800, 400, 300, 1200, 800, false)] // nur verschoben
+    [InlineData(100, 100, 2100, 1400, 2000, 200, 1200, 800, false)] // auf Monitor mit anderer Skalierung gezogen
+    public void IsResize(int x, int y, int w, int h, int x2, int y2, int w2, int h2, bool expected) =>
+        Assert.Equal(expected, WindowTracker.IsResize(new System.Drawing.Rectangle(x, y, w, h), new System.Drawing.Rectangle(x2, y2, w2, h2)));
+
+    [Fact]
+    public void IsFullScreen_OnlyWhenFrameMatchesMonitor()
+    {
+        var bounds = new System.Drawing.Rectangle(0, 0, 2880, 1800);
+        static WindowSnapshot Snap(System.Drawing.Rectangle r) => new(IntPtr.Zero, 0, "x.exe", "", "c", r, r);
+        Assert.True(WindowInspector.IsFullScreen(Snap(bounds), bounds));
+        Assert.True(WindowInspector.IsFullScreen(Snap(new System.Drawing.Rectangle(-4, -4, 2888, 1808)), bounds));
+        // Größer als der Laptop (Größe des breiten Monitors) – kein Vollbild, soll eingepasst werden.
+        Assert.False(WindowInspector.IsFullScreen(Snap(new System.Drawing.Rectangle(0, 0, 3440, 1440 + 400)), bounds));
+        Assert.False(WindowInspector.IsFullScreen(Snap(new System.Drawing.Rectangle(0, 0, 2880, 1716)), bounds));
+    }
+
+    [Theory]
     [InlineData("S:DEL:#1", 0)]       // numerische Seriennummer 1, kein Bereich
     [InlineData("S:DEL:#12345#2", 2)] // rechte Hälfte eines Monitors mit numerischer Seriennummer
     public void PartIndex_NumericSerial(string key, int expected) => Assert.Equal(expected, MonitorSplit.PartIndex(key));

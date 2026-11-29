@@ -34,7 +34,8 @@ internal sealed record StoredWindow(
     double? Aspect,
     Dictionary<string, StoredLayout>? Layouts,
     DateTime LastUsedUtc,
-    StoredLayout? Last = null);
+    StoredLayout? Last = null,
+    bool? WholeWide = null);
 
 /// <summary>
 /// Speichert die Fensterzustände dauerhaft (windows.json im Datenordner), damit sie einen Neustart der App oder des

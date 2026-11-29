@@ -31,7 +31,7 @@ public class DividerTests
     [Fact]
     public void Parts_FractionalSplit()
     {
-        var wide = new MonitorDescriptor(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
             StableKey: "S:X");
         Assert.Equal(2064, MonitorSplit.Parts(wide, 60.0)[0].WorkArea.Width);
         // Teilung je Monitor.
@@ -42,17 +42,30 @@ public class DividerTests
     [Fact]
     public void AreaFor_KeepsRelationOfRememberedSize()
     {
-        var wide = new MonitorDescriptor(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
             StableKey: "S:X");
-        // Outlook: freie Größe auf dem rechten Bereich (1720 breit) gemerkt, rechts herausgezogen → rechter Bereich,
+        // Outlook: freie Größe auf dem rechten Bereich gemerkt, rechts herausgezogen → rechter Bereich,
         // nicht der ganze Monitor (sonst 1493 → 2986).
-        Assert.Equal("S:X#2", MonitorSplit.AreaFor(wide, new Rectangle(1720, 0, 1720, 1392), new Point(2500, 10), 50).Key);
-        // Vom Laptop (16:10): Bereich unter der Fenstermitte.
-        Assert.Equal("S:X#1", MonitorSplit.AreaFor(wide, new Rectangle(0, 0, 2880, 1716), new Point(900, 500), 50).Key);
-        // Größe bezog sich auf einen ganzen breiten Monitor → wieder der ganze Monitor.
-        Assert.Equal("S:X", MonitorSplit.AreaFor(wide, new Rectangle(0, 0, 3440, 1392), new Point(900, 500), 50).Key);
+        Assert.Equal("S:X#2", MonitorSplit.AreaFor(wide, wholeWide: false, new Point(2500, 10), 50).Key);
+        Assert.Equal("S:X#1", MonitorSplit.AreaFor(wide, wholeWide: false, new Point(900, 500), 50).Key);
+        // Größe bezog sich auf den ganzen breiten Monitor (auch nach einem Umweg über den Laptop) → ganzer Monitor.
+        Assert.Equal("S:X", MonitorSplit.AreaFor(wide, wholeWide: true, new Point(900, 500), 50).Key);
         // Nicht geteilt → der Monitor.
-        Assert.Equal("S:X", MonitorSplit.AreaFor(wide, new Rectangle(0, 0, 1720, 1392), new Point(900, 500), null).Key);
+        Assert.Equal("S:X", MonitorSplit.AreaFor(wide, wholeWide: false, new Point(900, 500), null).Key);
+    }
+
+    [Fact]
+    public void IsSameScreen_AnySplitOfTheSameMonitor()
+    {
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+            StableKey: "S:X");
+        var left60 = MonitorSplit.Parts(wide, 60.0)[0];
+        // Vor der Teiler-Änderung bei 50 % gemerkt (1720 breit), jetzt 60 % → dieselben Pixel, nichts umrechnen.
+        Assert.True(MonitorSplit.IsSameScreen("S:X#1", new Rectangle(0, 0, 1720, 1392), left60, 60));
+        // Teilung ausgeschaltet.
+        Assert.True(MonitorSplit.IsSameScreen("S:X#2", new Rectangle(1720, 0, 1720, 1392), wide, null));
+        // Andere Höhe (andere Auflösung) → umrechnen.
+        Assert.False(MonitorSplit.IsSameScreen("S:X#1", new Rectangle(0, 0, 1280, 1032), left60, 60));
     }
 
     [Fact]
