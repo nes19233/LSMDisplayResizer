@@ -750,6 +750,13 @@ internal sealed class WindowTracker : IDisposable
             Log.Info($"{window.Describe()}: keine Regel für {target.DisplayName} – unverändert");
             return;
         }
+        // Mit der Maus verschoben: Das Fenster bleibt, wo es losgelassen wurde. Im Bildschirm gehalten wird es auf dem ganzen
+        // Monitor – nicht in den Bereich geschoben, nach dem sich die Größe richtet.
+        if (keepPosition)
+        {
+            Point? cursor = GetCursorPos(out POINT c) ? new Point(c.X, c.Y) : null;
+            targetFrame = DropFrame(window.FrameRect, targetFrame.Size, cursor, target.Whole.WorkArea);
+        }
 
         Apply(window, targetFrame, $"{previous.OldMonitorName} → {target.DisplayName}{note}", how, target, tw, aspect);
     }
@@ -1715,17 +1722,30 @@ internal sealed class WindowTracker : IDisposable
         var target = MonitorSplit.AreaFor(physical, previous.WholeWide, point, SplitFor(physical));
         if (TargetFrame(snap, previous, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
 
-        // Mauszeiger an derselben relativen Stelle der Titelleiste halten.
-        if (hasCursor && snap.FrameRect.Width > 0 &&
-            cursor.X >= snap.FrameRect.Left && cursor.X <= snap.FrameRect.Right)
-        {
-            double rel = (double)(cursor.X - snap.FrameRect.Left) / snap.FrameRect.Width;
-            int left = cursor.X - (int)Math.Round(rel * frame.Width);
-            frame = SizeCalculator.ClampToWorkArea(new Rectangle(left, frame.Top, frame.Width, frame.Height), target.WorkArea);
-        }
+        // Das Fenster bleibt, wo der Benutzer es losgelassen hat: Mauszeiger an derselben relativen Stelle der Titelleiste
+        // halten. Nur die Größe richtet sich nach dem Bereich – im Bildschirm gehalten wird es auf dem ganzen Monitor, sonst
+        // würde ein Fenster, das über den Teiler ragt, in die Hälfte unter dem Mauszeiger geschoben.
+        frame = DropFrame(snap.FrameRect, frame.Size, hasCursor ? new Point(cursor.X, cursor.Y) : null, target.Whole.WorkArea);
 
         Apply(snap, frame, $"aus dem angedockten Bereich gezogen auf {target.DisplayName}", how, target, tw, aspect);
         return true;
+    }
+
+    /// <summary>
+    /// Rahmen für ein mit der Maus losgelassenes Fenster mit neuer Größe: Es bleibt, wo es losgelassen wurde. Liegt der
+    /// Mauszeiger über dem Fenster, bleibt er an derselben relativen Stelle (die Titelleiste wandert nicht unter ihm weg),
+    /// sonst bleibt die linke Kante. Danach nur so weit verschoben, dass es ganz auf dem Monitor liegt.
+    /// </summary>
+    /// <param name="work">Arbeitsbereich des ganzen Monitors – nicht eines Bereichs.</param>
+    internal static Rectangle DropFrame(Rectangle dropped, Size size, Point? cursor, Rectangle work)
+    {
+        int left = dropped.Left;
+        if (cursor is { } c && dropped.Width > 0 && c.X >= dropped.Left && c.X <= dropped.Right)
+        {
+            double rel = (double)(c.X - dropped.Left) / dropped.Width;
+            left = c.X - (int)Math.Round(rel * size.Width);
+        }
+        return SizeCalculator.ClampToWorkArea(new Rectangle(new Point(left, dropped.Top), size), work);
     }
 
     /// <summary>
