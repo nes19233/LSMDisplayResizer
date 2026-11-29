@@ -58,6 +58,12 @@ internal sealed class AppSettings
     public int SplitLeftPercent { get; set; } = 50;
 
     /// <summary>
+    /// Bei einem neu angeschlossenen breiten Monitor (ab 2:1) fragen, ob er als ein Bildschirm oder als zwei Bereiche
+    /// behandelt werden soll. Die Wahl gilt je Monitor (siehe <see cref="Monitors.MonitorProfileStore"/>).
+    /// </summary>
+    public bool AskForNewMonitors { get; set; } = true;
+
+    /// <summary>
     /// Maximieren (Schaltfläche, Doppelklick auf die Titelleiste) füllt auf einem geteilten Monitor nur den Bereich unter
     /// dem Mauszeiger. Noch einmal maximieren oder dabei Umschalt halten ergibt den ganzen Monitor.
     /// </summary>

@@ -38,12 +38,29 @@ internal static class MonitorSplit
     }
 
     /// <summary>
+    /// Teilung eines Monitors: die eigene Wahl aus seinem Profil, sonst automatisch (ab 2:1, wenn eingeschaltet).
+    /// Rückgabe: Anteil des linken Bereichs in Prozent, null = nicht teilen.
+    /// </summary>
+    /// <param name="autoSplit">Breite Monitore ohne eigene Wahl teilen (Einstellung).</param>
+    /// <param name="defaultPercent">Anteil links, wenn das Profil keinen eigenen hat.</param>
+    public static double? Decide(MonitorDescriptor monitor, MonitorProfile? profile, bool autoSplit, double defaultPercent)
+    {
+        if (monitor.IsPart || monitor.IsPlaceholder) return null;
+        bool split = profile?.Split ?? (autoSplit && IsWide(monitor.Bounds));
+        return split ? Math.Clamp(profile?.LeftPercent ?? defaultPercent, MinPercent, MaxPercent) : null;
+    }
+
+    /// <summary>Breiter Monitor, für den der Benutzer noch nicht entschieden hat (und noch nicht gefragt wurde).</summary>
+    public static bool NeedsDecision(MonitorDescriptor monitor, MonitorProfile? profile) =>
+        !monitor.IsPart && !monitor.IsPlaceholder && IsWide(monitor.Bounds) && profile is not { Asked: true } && profile?.Split == null;
+
+    /// <summary>
     /// Virtuelle Bereiche eines Monitors (links, rechts); leer, wenn nicht geteilt wird (<paramref name="leftPercent"/>
-    /// null = Teilen ausgeschaltet) oder der Monitor nicht breit genug ist. Geteilt wird der Arbeitsbereich.
+    /// null, siehe <see cref="Decide"/>). Geteilt wird der Arbeitsbereich.
     /// </summary>
     public static IReadOnlyList<MonitorDescriptor> Parts(MonitorDescriptor monitor, double? leftPercent)
     {
-        if (leftPercent is not double percent || monitor.IsPart || !IsWide(monitor.Bounds) || monitor.WorkArea.Width <= 0)
+        if (leftPercent is not double percent || monitor.IsPart || monitor.WorkArea.Width <= 0)
             return [];
         percent = Math.Clamp(percent, MinPercent, MaxPercent);
 

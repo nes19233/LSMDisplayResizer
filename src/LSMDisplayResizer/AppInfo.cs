@@ -22,8 +22,11 @@ internal static class AppInfo
     /// <summary>Dauerhaft gemerkte Fensterzustände (siehe <see cref="Tracking.WindowMemoryStore"/>).</summary>
     public static string WindowsFile => Path.Combine(DataDirectory, "windows.json");
 
-    /// <summary>Vom Windows-Teiler übernommene Teilung breiter Monitore (siehe <see cref="Tracking.SplitMemory"/>).</summary>
+    /// <summary>Teilung breiter Monitore aus 1.0.17/1.0.18 – wird beim ersten Start in <see cref="MonitorsFile"/> übernommen.</summary>
     public static string SplitsFile => Path.Combine(DataDirectory, "splits.json");
+
+    /// <summary>Zuletzt angeschlossene Monitore und ihre Behandlung (siehe <see cref="Monitors.MonitorProfileStore"/>).</summary>
+    public static string MonitorsFile => Path.Combine(DataDirectory, "monitors.json");
 
     public static bool IsElevated { get; } = ReadIsElevated();
 

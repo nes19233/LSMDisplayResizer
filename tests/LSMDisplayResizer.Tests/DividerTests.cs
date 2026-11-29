@@ -68,28 +68,55 @@ public class DividerTests
         Assert.False(MonitorSplit.IsSameScreen("S:X#1", new Rectangle(0, 0, 1280, 1032), left60, 60));
     }
 
+    private static MonitorDescriptor Monitor(string key, int width, int height = 1440) =>
+        new(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, width, height),
+            new Rectangle(0, 0, width, height - 48), true, StableKey: key);
+
     [Fact]
-    public void SplitMemory_SavesAndLoads()
+    public void MonitorProfiles_TouchChoiceRecentAndReload()
     {
         string dir = Path.Combine(Path.GetTempPath(), "LSMDisplayResizer.Tests", Guid.NewGuid().ToString("N"));
         try
         {
-            string file = Path.Combine(dir, "splits.json");
-            new SplitMemory(file).Set("S:DEL:BLS34Z3", 60.123);
+            string file = Path.Combine(dir, "monitors.json");
+            var store = new MonitorProfileStore(file);
+            var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
 
-            var loaded = new SplitMemory(file);
-            loaded.Load();
-            Assert.Equal(60.12, loaded.Get("s:del:bls34z3"));
+            // Zwei gleichzeitig angeschlossene Monitore: beide neu.
+            Assert.Equal(["S:A", "S:B"], store.Touch([Monitor("S:A", 3440), Monitor("S:B", 1920, 1080)], now));
+            Assert.Empty(store.Touch([Monitor("S:A", 3440)], now.AddDays(1)));
+            Assert.Equal("S:A", store.Recent()[0].Key); // zuletzt gesehen zuerst
 
-            loaded.Clear();
-            var cleared = new SplitMemory(file);
-            cleared.Load();
-            Assert.Null(cleared.Get("S:DEL:BLS34Z3"));
+            store.SetChoice("S:A", false, null);
+            store.SetLearnedPercent("S:B", 62.3);
 
-            File.WriteAllText(file, "{ kaputt");
-            var broken = new SplitMemory(file);
-            broken.Load(); // darf nicht werfen
-            Assert.Null(broken.Get("S:DEL:BLS34Z3"));
+            var reloaded = new MonitorProfileStore(file);
+            reloaded.Load();
+            Assert.Equal(false, reloaded.Get("s:a")!.Split);
+            Assert.True(reloaded.Get("S:A")!.Asked);
+            Assert.Equal(62.3, reloaded.Get("S:B")!.LeftPercent);
+            Assert.Equal(3440, reloaded.Get("S:A")!.Width);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MonitorProfiles_ImportsOldSplitsFile()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "LSMDisplayResizer.Tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "splits.json"), """{ "S:DEL:BLS34Z3": 60, "S:BAD": 99 }""");
+            var store = new MonitorProfileStore(Path.Combine(dir, "monitors.json"), Path.Combine(dir, "splits.json"));
+            store.Load();
+            Assert.Equal(60, store.Get("S:DEL:BLS34Z3")!.LeftPercent);
+            Assert.Null(store.Get("S:DEL:BLS34Z3")!.Split); // Teilung übernommen, Wahl offen → wird einmal gefragt
+            Assert.Null(store.Get("S:BAD"));
+            Assert.True(File.Exists(Path.Combine(dir, "monitors.json")));
         }
         finally
         {

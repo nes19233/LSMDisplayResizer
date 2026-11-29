@@ -26,6 +26,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _exitItem;
     private readonly ToolStripMenuItem _updateItem;
     private readonly ToolStripMenuItem _resetItem;
+    private readonly Monitors.MonitorProfileStore _profiles = new(AppInfo.MonitorsFile, AppInfo.SplitsFile);
+    private MonitorDecisionDialog? _decisionDialog;
     private readonly Icon _iconActive;
     private readonly Icon _iconPaused;
     private readonly RegisteredWaitHandle _activateWait;
@@ -94,8 +96,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (_balloonIsUpdate && _availableUpdate != null) UpdatePrompt.Show(null, _availableUpdate, ExitThread);
         };
 
-        _tracker = new WindowTracker(_monitors, _settings, new WindowMemoryStore(AppInfo.WindowsFile),
-            new SplitMemory(AppInfo.SplitsFile));
+        _tracker = new WindowTracker(_monitors, _settings, new WindowMemoryStore(AppInfo.WindowsFile), _profiles);
+        _tracker.MonitorDecisionNeeded += monitors => _uiContext.Post(_ => AskMonitorDecision(monitors), null);
         _tracker.Start();
 
         _wallpaper = new WallpaperService(_monitors, () => _settings);
@@ -212,7 +214,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             _settingsForm = new SettingsForm(_settings.Clone(), _monitors, _wallpaper, ApplySettings, ShowLog, ReopenSettings, CheckForUpdates,
-                ResetMemory);
+                ResetMemory, _profiles);
             _settingsForm.FormClosed += (_, _) => _settingsForm = null;
             _settingsForm.Show();
             BringToFront(_settingsForm);
@@ -223,12 +225,33 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
+    /// <summary>Neuer breiter Monitor: fragen, ob ein Bildschirm oder zwei Bereiche (nicht modal, damit nichts blockiert).</summary>
+    private void AskMonitorDecision(IReadOnlyList<Monitors.MonitorDescriptor> monitors)
+    {
+        if (_decisionDialog != null)
+        {
+            _decisionDialog.Activate();
+            return;
+        }
+        var dialog = new MonitorDecisionDialog(monitors, _settings.SplitLeftPercent);
+        _decisionDialog = dialog;
+        dialog.FormClosed += (_, _) =>
+        {
+            _decisionDialog = null;
+            _tracker.ApplyMonitorDecisions(dialog.Decisions);
+            dialog.Dispose();
+        };
+        dialog.Show();
+        dialog.Activate();
+    }
+
     /// <summary>Gemerkte Fensterzustände löschen und die aktuelle Anordnung neu merken (nach Rückfrage).</summary>
     private void ResetMemory(IWin32Window? owner)
     {
         var answer = MessageBox.Show(owner,
-            L.T("Alle gemerkten Fenstergrößen, Monitore und Anordnungen je Monitorkonstellation werden gelöscht, ebenso die vom " +
-                "Windows-Teiler übernommene Teilung. Danach merkt sich die App die aktuelle Anordnung der offenen Fenster neu.") +
+            L.T("Alle gemerkten Fenstergrößen, Monitore und Anordnungen je Monitorkonstellation werden gelöscht. Danach merkt sich " +
+                "die App die aktuelle Anordnung der offenen Fenster neu. Die Behandlung der Monitore (ein Bildschirm oder zwei " +
+                "Bereiche) bleibt.") +
             "\n\n" + L.T("Fortfahren?"),
             AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.Yes) return;

@@ -25,6 +25,9 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _chkSplit;
     private readonly NumericUpDown _numSplitPercent;
     private readonly CheckBox _chkMaximizeToArea;
+    private readonly CheckBox _chkAskNewMonitors;
+    private readonly MonitorProfileStore _profiles;
+    private readonly List<(MonitorProfile Profile, ComboBox Mode, NumericUpDown Percent)> _monitorRows = [];
     private readonly CheckBox _chkSeparator;
     private readonly Button _btnSeparatorColor;
     private readonly NumericUpDown _numSeparatorThickness;
@@ -60,8 +63,9 @@ internal sealed class SettingsForm : Form
 
     public SettingsForm(AppSettings settings, MonitorManager monitors, WallpaperService wallpaper,
         Func<AppSettings, string?> apply, Action showLog, Action reopen, Action<IWin32Window?> checkForUpdates,
-        Action<IWin32Window?> resetMemory)
+        Action<IWin32Window?> resetMemory, MonitorProfileStore profiles)
     {
+        _profiles = profiles;
         _resetMemory = resetMemory;
         _settings = settings;
         _reopen = reopen;
@@ -179,7 +183,7 @@ internal sealed class SettingsForm : Form
                                    "hinweg – und setzt sie nach einem Monitorwechsel wieder an diese Stelle. Zieht man ein angedocktes " +
                                    "Fenster heraus, bekommt es die passende Größe für den Monitor, auf dem es landet.", hint: true));
         var splitRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        _chkSplit = Ui.Check("Breite Monitore in zwei Bereiche teilen, linker Bereich:");
+        _chkSplit = Ui.Check("Breite Monitore (ab 2:1) ohne eigene Wahl in zwei Bereiche teilen, linker Bereich:");
         _chkSplit.Margin = new Padding(3, 6, 6, 3);
         _numSplitPercent = new NumericUpDown
         {
@@ -190,12 +194,48 @@ internal sealed class SettingsForm : Form
         splitRow.Controls.Add(_numSplitPercent);
         splitRow.Controls.Add(new Label { Text = "%", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
         Ui.AddRow(general, splitRow);
-        Ui.AddRow(general, Ui.Text("Ab einem Seitenverhältnis von 2:1 (z. B. 3440 × 1440) behandelt die App einen Monitor wie zwei: " +
-                                   "Fenster werden auf einen Bereich umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → " +
-                                   "60 % eines Bereichs). Beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes Fenster auf " +
-                                   "seiner Hälfte: Auf einer Hälfte maximierte Fenster werden im Bereich angedockt und umgekehrt. Verschiebt man " +
-                                   "in Windows den Teiler zwischen zwei nebeneinander angedockten Fenstern, folgt die Teilung diesem " +
-                                   "Teiler (je Monitor gemerkt); ändert man den Wert hier, gilt er wieder für alle Monitore.",
+        Ui.AddRow(general, Ui.Text("Ein geteilter Monitor wird wie zwei Bildschirme behandelt: Fenster werden auf einen Bereich " +
+                                   "umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → 60 % eines Bereichs), ein maximiertes " +
+                                   "Fenster füllt einen Bereich, und beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes " +
+                                   "Fenster auf seiner Hälfte. Verschiebt man in Windows den Teiler zwischen zwei nebeneinander angedockten " +
+                                   "Fenstern, folgt die Teilung diesem Teiler.",
+            hint: true, indent: 20));
+        _chkAskNewMonitors = Ui.Check("Bei einem neuen breiten Monitor nachfragen");
+        Ui.AddRow(general, _chkAskNewMonitors);
+        Ui.AddRow(general, Ui.Text("Wird ein breiter Monitor zum ersten Mal angeschlossen, fragt die App, ob er als ein Bildschirm oder " +
+                                   "als zwei Bereiche behandelt werden soll – erst, wenn sich einige Sekunden nichts mehr an den Anzeigen " +
+                                   "ändert (zwei gleichzeitig angeschlossene Monitore kommen so in einer Frage), und bevor die Fenster " +
+                                   "angeordnet werden.", hint: true, indent: 20));
+        Ui.AddRow(general, Ui.Text("Zuletzt angeschlossene Monitore:"));
+        var monitorTable = Ui.Table(3);
+        monitorTable.AutoSize = true;
+        monitorTable.Margin = new Padding(20, 0, 0, 6);
+        foreach (var profile in profiles.Recent())
+        {
+            string seen = profile.LastSeenUtc.ToLocalTime().ToString("d");
+            var label = new Label
+            {
+                Text = $"{(profile.Name.Length > 0 ? profile.Name : profile.Key)}  ({profile.Resolution}, {seen})",
+                AutoSize = true, Margin = new Padding(3, 7, 12, 3), Tag = L.NoTranslate,
+            };
+            var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, Margin = new Padding(3, 3, 6, 3) };
+            mode.Items.AddRange(["Automatisch", "Ein Bildschirm", "Zwei Bereiche"]);
+            mode.SelectedIndex = profile.Split switch { true => 2, false => 1, null => 0 };
+            var percent = new NumericUpDown
+            {
+                Width = 60, Minimum = MonitorSplit.MinPercent, Maximum = MonitorSplit.MaxPercent, Increment = 5,
+                TextAlign = HorizontalAlignment.Right, Margin = new Padding(3),
+                Value = (decimal)Math.Clamp(profile.LeftPercent ?? settings.SplitLeftPercent, MonitorSplit.MinPercent, MonitorSplit.MaxPercent),
+            };
+            mode.SelectedIndexChanged += (_, _) => percent.Enabled = mode.SelectedIndex != 1;
+            percent.Enabled = mode.SelectedIndex != 1;
+            monitorTable.Controls.Add(label);
+            monitorTable.Controls.Add(mode);
+            monitorTable.Controls.Add(percent);
+            _monitorRows.Add((profile, mode, percent));
+        }
+        if (_monitorRows.Count > 0) Ui.AddRow(general, monitorTable);
+        Ui.AddRow(general, Ui.Text("„Automatisch“ teilt nach der Einstellung oben (ab 2:1). Der Anteil links gilt für diesen Monitor.",
             hint: true, indent: 20));
         _chkMaximizeToArea = Ui.Check("Maximieren füllt nur den Bereich unter dem Mauszeiger", indent: 20);
         Ui.AddRow(general, _chkMaximizeToArea);
@@ -457,6 +497,7 @@ internal sealed class SettingsForm : Form
         _chkSplit.Checked = _settings.SplitWideMonitors;
         _numSplitPercent.Value = Math.Clamp(_settings.SplitLeftPercent, MonitorSplit.MinPercent, MonitorSplit.MaxPercent);
         _chkMaximizeToArea.Checked = _settings.MaximizeToSplitArea;
+        _chkAskNewMonitors.Checked = _settings.AskForNewMonitors;
         _chkSeparator.Checked = _settings.Separator.Enabled;
         _numSeparatorThickness.Parent!.Enabled = _settings.Separator.Enabled;
         _separatorColor = _settings.Separator.GetColor();
@@ -497,7 +538,6 @@ internal sealed class SettingsForm : Form
         _chkKeepAspect.Enabled = _radPercent.Checked || _chkFallback.Checked;
         _numHeightScaling.Enabled = _chkKeepAspect.Enabled && !_chkKeepAspect.Checked;
         _numSplitPercent.Enabled = _chkSplit.Checked;
-        _chkMaximizeToArea.Enabled = _chkSplit.Checked;
         _lblRulesModeHint.Text = _radRules.Checked
             ? string.Empty
             : L.T("Modus ist „Prozentual“: Die Regeln werden derzeit nur für das Tastenkürzel verwendet.");
@@ -715,6 +755,15 @@ internal sealed class SettingsForm : Form
         _settings.SplitWideMonitors = _chkSplit.Checked;
         _settings.SplitLeftPercent = (int)_numSplitPercent.Value;
         _settings.MaximizeToSplitArea = _chkMaximizeToArea.Checked;
+        _settings.AskForNewMonitors = _chkAskNewMonitors.Checked;
+        foreach (var (profile, mode, percent) in _monitorRows)
+        {
+            bool? split = mode.SelectedIndex switch { 2 => true, 1 => false, _ => null };
+            double? leftPercent = mode.SelectedIndex == 1 ? profile.LeftPercent : (double)percent.Value;
+            // Nur geänderte Monitore speichern (sonst würde "automatisch" ohne Zutun als Entscheidung gelten).
+            bool percentChanged = leftPercent is { } lp && Math.Abs(lp - (profile.LeftPercent ?? _settings.SplitLeftPercent)) >= 0.5;
+            if (split != profile.Split || percentChanged) _profiles.SetChoice(profile.Key, split, leftPercent);
+        }
         _settings.Separator.Enabled = _chkSeparator.Checked;
         _settings.Separator.Color = SeparatorSettings.ToHex(_separatorColor);
         _settings.Separator.Thickness = (int)_numSeparatorThickness.Value;

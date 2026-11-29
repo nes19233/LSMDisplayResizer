@@ -39,8 +39,35 @@ public class MonitorSplitTests
     [InlineData(2880, 1800)] // Laptop 16:10
     [InlineData(1720, 1440)] // Bild-neben-Bild-Hälfte
     [InlineData(1920, 1080)] // 16:9
-    public void Parts_NormalMonitorsAreNotSplit(int width, int height) =>
-        Assert.Empty(MonitorSplit.Parts(Wide(width, height), 50));
+    public void Decide_NormalMonitorsAreNotSplitAutomatically(int width, int height)
+    {
+        Assert.Null(MonitorSplit.Decide(Wide(width, height), null, autoSplit: true, 50));
+        Assert.False(MonitorSplit.NeedsDecision(Wide(width, height), null));
+    }
+
+    [Fact]
+    public void Decide_OwnChoiceWins()
+    {
+        var wide = Wide();
+        var profile = new MonitorProfile(wide.Key, "DELL", 3440, 1440, DateTime.UtcNow);
+        Assert.Equal(50, MonitorSplit.Decide(wide, null, autoSplit: true, 50));                     // automatisch ab 2:1
+        Assert.Null(MonitorSplit.Decide(wide, null, autoSplit: false, 50));                         // Automatik aus
+        Assert.Null(MonitorSplit.Decide(wide, profile with { Split = false }, autoSplit: true, 50)); // ein Bildschirm
+        Assert.Equal(60, MonitorSplit.Decide(wide, profile with { Split = true, LeftPercent = 60 }, autoSplit: false, 50));
+        // Auch ein normaler Monitor lässt sich auf Wunsch teilen.
+        Assert.Equal(50, MonitorSplit.Decide(Wide(1920, 1080), profile with { Split = true }, autoSplit: false, 50));
+    }
+
+    [Fact]
+    public void NeedsDecision_OnlyWideAndUndecided()
+    {
+        var wide = Wide();
+        var profile = new MonitorProfile(wide.Key, "DELL", 3440, 1440, DateTime.UtcNow);
+        Assert.True(MonitorSplit.NeedsDecision(wide, null));
+        Assert.True(MonitorSplit.NeedsDecision(wide, profile)); // nur gesehen, nicht gefragt
+        Assert.False(MonitorSplit.NeedsDecision(wide, profile with { Asked = true }));
+        Assert.False(MonitorSplit.NeedsDecision(wide, profile with { Split = false }));
+    }
 
     [Fact]
     public void Parts_SplitOffOrPartGivesNothing()

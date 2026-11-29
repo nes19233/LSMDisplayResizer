@@ -44,7 +44,12 @@ resized by hand every time. LSM Display Resizer does that for you.
   windows maximized on a half are snapped into the matching area, and a window that fills an area is maximized on its
   half when you switch back. A window wider than an area refers to the whole monitor. If you move the Windows
   **divider** between two windows snapped side by side (e.g. to 60 : 40), the monitor's split follows that divider and is
-  remembered per monitor (`splits.json`); changing the value in the settings applies it to all monitors again.
+  remembered per monitor.
+- **New wide monitor:** when a monitor of 2:1 or wider is connected for the first time, the app **asks** whether to treat
+  it as one screen or as two areas (and the left share). It asks only after the displays have stopped changing for a few
+  seconds, so two monitors that Windows reports one after the other come in one question; after a display change the
+  windows are arranged only once you have answered (automatically after 2 minutes at the latest). Settings → General lists
+  the **last 5 connected monitors** with *Automatic / One screen / Two areas* and the left share (`monitors.json`).
 - Optional (off by default): **maximize fills only the area** under the mouse pointer – with the button and by
   double-clicking the title bar. Maximizing again or holding Shift fills the whole monitor. Windows doesn't know the
   areas; the window is briefly maximized fully and then fitted. For Windows such a window is a normal window: when you

@@ -319,7 +319,26 @@ internal sealed class WindowTracker : IDisposable
     private readonly System.Windows.Forms.Timer _debounceTimer;
     private readonly System.Windows.Forms.Timer _cleanupTimer;
     private readonly WindowMemoryStore? _store;
-    private readonly SplitMemory _splits;
+    private readonly MonitorProfileStore _profiles;
+
+    // --- Frage bei neuen breiten Monitoren ---
+    /// <summary>Erst fragen, wenn sich so lange nichts mehr an den Anzeigen geändert hat (zweiter Monitor kommt oft verzögert).</summary>
+    private static readonly TimeSpan DecisionQuietTime = TimeSpan.FromSeconds(4);
+    /// <summary>Ohne Antwort nach dieser Zeit trotzdem anordnen (automatisch), damit die Fenster nicht eingefroren bleiben.</summary>
+    private static readonly TimeSpan DecisionTimeout = TimeSpan.FromMinutes(2);
+    private DateTime _decisionDueAt = DateTime.MinValue;
+    /// <summary>Letzte Anzeigeänderung (jede Meldung, nicht nur die erste) – für die Ruhephase vor der Frage.</summary>
+    private DateTime _lastDisplayChangeAt = DateTime.MinValue;
+    private DateTime _decisionAskedAt = DateTime.MinValue;
+    private bool _decisionAsked;
+    /// <summary>In dieser Sitzung auf „Später“ gesetzt – bis zum nächsten Start nicht erneut fragen.</summary>
+    private readonly HashSet<string> _decisionPostponed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Ein neuer breiter Monitor braucht eine Entscheidung (ein Bildschirm oder zwei Bereiche). Die Oberfläche fragt und
+    /// meldet das Ergebnis mit <see cref="ApplyMonitorDecisions"/>. Nach einer Anzeigeänderung wartet die Neuanordnung darauf.
+    /// </summary>
+    public event Action<IReadOnlyList<MonitorDescriptor>>? MonitorDecisionNeeded;
     private int _cleanupTicks;
 
     /// <summary>Gemerkte Fensterzustände alle so viele Aufräum-Durchgänge (je 1 min) speichern.</summary>
@@ -352,13 +371,12 @@ internal sealed class WindowTracker : IDisposable
     private bool Frozen => _relayoutPending || _onPlaceholder;
 
     /// <param name="store">Dauerhafte Speicherung der Fensterzustände; null = nur im Arbeitsspeicher.</param>
-    /// <param name="splits">Vom Windows-Teiler übernommene Monitorteilung; null = nur im Arbeitsspeicher.</param>
-    public WindowTracker(MonitorManager monitors, AppSettings settings, WindowMemoryStore? store = null, SplitMemory? splits = null)
+    /// <param name="profiles">Monitorprofile (Teilung je Monitor); null = nur im Arbeitsspeicher.</param>
+    public WindowTracker(MonitorManager monitors, AppSettings settings, WindowMemoryStore? store = null, MonitorProfileStore? profiles = null)
     {
         _monitors = monitors;
         _store = store;
-        _splits = splits ?? new SplitMemory();
-        _splits.Load();
+        _profiles = profiles ?? new MonitorProfileStore();
         _settings = settings;
         _excluded = BuildExcludedSet(settings);
         _winEventCallback = OnWinEvent;
@@ -395,16 +413,21 @@ internal sealed class WindowTracker : IDisposable
         SystemEvents.SessionEnding += OnSessionEnding;
 
         LoadMemory();
+        _profiles.Load();
+        _profiles.Touch(_monitors.GetAll(), DateTime.UtcNow);
         SnapshotAllWindows();
+        // Schon beim Start ein noch nicht entschiedener breiter Monitor: nach kurzer Ruhe fragen (ohne Neuanordnung).
+        if (UndecidedMonitors().Count > 0)
+        {
+            _decisionDueAt = DateTime.UtcNow + DecisionQuietTime;
+            _debounceTimer.Start();
+        }
         _cleanupTimer.Start();
         Log.Info($"Fensterüberwachung gestartet ({_windows.Count} Fenster erfasst, {_monitors.GetAll().Count} Monitor(e))");
     }
 
     public void UpdateSettings(AppSettings settings)
     {
-        // Teilung in den Einstellungen geändert: gilt wieder für alle Monitore, übernommene Teiler vergessen.
-        if (settings.SplitLeftPercent != _settings.SplitLeftPercent || settings.SplitWideMonitors != _settings.SplitWideMonitors)
-            _splits.Clear();
         _settings = settings;
         _excluded = BuildExcludedSet(settings);
     }
@@ -497,6 +520,11 @@ internal sealed class WindowTracker : IDisposable
         }
 
         if (_relayoutPending && now >= _minSettleUntil) SettleAfterDisplayChange(now);
+        else if (!_relayoutPending && !_decisionAsked && _decisionDueAt != DateTime.MinValue && now >= _decisionDueAt)
+        {
+            _decisionDueAt = DateTime.MinValue;
+            AskForDecision(now);
+        }
 
         // Während einer Anzeigeänderung/Ersatzanzeige warten – danach stimmen Monitor und Arbeitsbereich.
         if (_reopenChecks.Count > 0 && !Frozen)
@@ -508,7 +536,8 @@ internal sealed class WindowTracker : IDisposable
             }
         }
 
-        if (_pending.Count == 0 && !_relayoutPending && _reopenChecks.Count == 0) _debounceTimer.Stop();
+        if (_pending.Count == 0 && !_relayoutPending && _reopenChecks.Count == 0 && _decisionDueAt == DateTime.MinValue)
+            _debounceTimer.Stop();
     }
 
     private void BeginMoveSize(IntPtr hwnd)
@@ -1045,6 +1074,11 @@ internal sealed class WindowTracker : IDisposable
     {
         bool adjust = _settings.Enabled && _settings.AdjustAfterDisplayChange;
 
+        // Neuer breiter Monitor ohne Entscheidung: erst fragen, dann anordnen – sonst wären die Fenster schon nach der
+        // Automatik verteilt. Gefragt wird nach einer Ruhephase, damit zwei kurz nacheinander erkannte Monitore als eine
+        // Kombination kommen.
+        if (WaitingForDecision(now)) return;
+
         var calmWindows = _movedDuringChange.Where(p => now - p.Value >= WindowCalmTime).Select(p => p.Key).ToList();
         if (calmWindows.Count > 0)
         {
@@ -1273,6 +1307,78 @@ internal sealed class WindowTracker : IDisposable
         return true;
     }
 
+    /// <summary>Breite Monitore der aktuellen Konstellation ohne Entscheidung (siehe <see cref="MonitorSplit.NeedsDecision"/>).</summary>
+    private List<MonitorDescriptor> UndecidedMonitors()
+    {
+        if (!_settings.AskForNewMonitors) return [];
+        return _monitors.GetAll()
+            .Where(m => !_decisionPostponed.Contains(m.Key) && MonitorSplit.NeedsDecision(m, _profiles.Get(m.Key)))
+            .ToList();
+    }
+
+    /// <summary>Während einer Anzeigeänderung: true = mit dem Anordnen warten, weil eine Entscheidung aussteht.</summary>
+    private bool WaitingForDecision(DateTime now)
+    {
+        if (_decisionAsked)
+        {
+            if (now - _decisionAskedAt < DecisionTimeout) return true;
+            Log.Warn("Keine Antwort zur Monitorbehandlung – Fenster werden vorerst automatisch angeordnet");
+            _decisionAsked = false;
+            foreach (var m in UndecidedMonitors()) _decisionPostponed.Add(m.Key);
+            return false;
+        }
+
+        if (MonitorDescriptor.OnlyPlaceholders(_monitors.GetAll())) return false; // Ersatzanzeige: nichts zu fragen
+        _profiles.Touch(_monitors.GetAll(), DateTime.UtcNow);
+        if (UndecidedMonitors().Count == 0) return false;
+
+        // Ruhephase nach der letzten Anzeigeänderung und Fensterbewegung abwarten.
+        var quietSince = _lastLocationEvent > _lastDisplayChangeAt ? _lastLocationEvent : _lastDisplayChangeAt;
+        if (_decisionDueAt == DateTime.MinValue || _decisionDueAt < quietSince + DecisionQuietTime)
+            _decisionDueAt = quietSince + DecisionQuietTime;
+        if (now < _decisionDueAt) return true;
+
+        _decisionDueAt = DateTime.MinValue;
+        return AskForDecision(now);
+    }
+
+    /// <summary>Fragt die Oberfläche nach der Behandlung der neuen breiten Monitore. Rückgabe: Es wird gefragt.</summary>
+    private bool AskForDecision(DateTime now)
+    {
+        var undecided = UndecidedMonitors();
+        if (undecided.Count == 0 || MonitorDecisionNeeded == null) return false;
+        _decisionAsked = true;
+        _decisionAskedAt = now;
+        Log.Info($"Neuer breiter Monitor: {string.Join(", ", undecided.Select(m => $"{m.FriendlyName} ({m.Bounds.Width}×{m.Bounds.Height})"))} – " +
+                 "frage, ob ein Bildschirm oder zwei Bereiche");
+        MonitorDecisionNeeded.Invoke(undecided);
+        return true;
+    }
+
+    /// <summary>
+    /// Antwort auf <see cref="MonitorDecisionNeeded"/>: je Monitor zwei Bereiche (mit Anteil links) oder ein Bildschirm;
+    /// null = „später“ (in dieser Sitzung nicht erneut fragen, vorerst automatisch). Danach geht eine wartende
+    /// Neuanordnung weiter.
+    /// </summary>
+    public void ApplyMonitorDecisions(IReadOnlyDictionary<string, (bool Split, double LeftPercent)?> decisions)
+    {
+        foreach (var (key, decision) in decisions)
+        {
+            if (decision is { } d)
+            {
+                _profiles.SetChoice(key, d.Split, d.Split ? d.LeftPercent : _profiles.Get(key)?.LeftPercent);
+                Log.Info($"Monitor {_profiles.Get(key)?.Name} [{key}]: {(d.Split ? $"zwei Bereiche ({d.LeftPercent:0} : {100 - d.LeftPercent:0})" : "ein Bildschirm")}");
+            }
+            else
+            {
+                _decisionPostponed.Add(key);
+                Log.Info($"Monitor [{key}]: später entscheiden – vorerst automatisch");
+            }
+        }
+        _decisionAsked = false;
+        if (_relayoutPending && !_debounceTimer.Enabled) _debounceTimer.Start();
+    }
+
     /// <summary>Schlüssel der aktuellen Monitorkonstellation: Geräte-IDs aller angeschlossenen Monitore.</summary>
     private string CurrentConfigKey() =>
         string.Join("|", _monitors.GetAll().Select(m => m.Key).OrderBy(id => id, StringComparer.OrdinalIgnoreCase));
@@ -1284,7 +1390,7 @@ internal sealed class WindowTracker : IDisposable
     /// sonst aus den Einstellungen; null = breite Monitore nicht teilen.
     /// </summary>
     private double? SplitFor(MonitorDescriptor monitor) =>
-        _settings.SplitWideMonitors ? _splits.Get(monitor.Whole.Key) ?? _settings.SplitLeftPercent : null;
+        MonitorSplit.Decide(monitor.Whole, _profiles.Get(monitor.Whole.Key), _settings.SplitWideMonitors, _settings.SplitLeftPercent);
 
     /// <summary>
     /// Hat der Benutzer den Windows-Teiler zwischen zwei nebeneinander angedockten Fenstern verschoben, folgt die Teilung des
@@ -1292,14 +1398,14 @@ internal sealed class WindowTracker : IDisposable
     /// </summary>
     private void LearnDivider(IntPtr hwnd, MonitorDescriptor physical, Rectangle frame)
     {
-        if (!_settings.SplitWideMonitors || physical.IsPart || !MonitorSplit.IsWide(physical.Bounds)) return;
+        if (physical.IsPart || SplitFor(physical) == null) return;
         foreach (var (other, otherTw) in _windows)
         {
             if (other == hwnd || otherTw.Dock == null || otherTw.AppDocked || !IsWindowArranged(other) || IsIconic(other)) continue;
             if (MonitorSplit.DividerPercent(physical.WorkArea, frame, WindowInspector.GetFrameBounds(other)) is not double percent)
                 continue;
             if (Math.Abs(percent - (SplitFor(physical) ?? 50)) < 0.5) return;
-            _splits.Set(physical.Key, percent);
+            _profiles.SetLearnedPercent(physical.Key, percent);
             Log.Info($"Teilung von {physical.DisplayName} folgt dem Windows-Teiler: {percent:0.#} : {100 - percent:0.#}");
             return;
         }
@@ -1327,10 +1433,11 @@ internal sealed class WindowTracker : IDisposable
     {
         var all = _monitors.GetAll();
         var found = MonitorSplit.WithParts(all, SplitFor).FirstOrDefault(m => string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
-        if (found != null || _settings.SplitWideMonitors) return found;
+        if (found != null) return found;
         // Teilung ausgeschaltet, aber ein Bereich gemerkt: den Bereich mit der zuletzt gültigen Teilung nachbilden, damit
         // ein dort angedocktes Fenster an derselben Stelle bleibt (statt seinen Anteil auf den ganzen Monitor zu beziehen).
-        return MonitorSplit.WithParts(all, m => _splits.Get(m.Key) ?? _settings.SplitLeftPercent)
+        return MonitorSplit.WithParts(all.Where(m => MonitorSplit.IsWide(m.Bounds)),
+                m => _profiles.Get(m.Key)?.LeftPercent ?? _settings.SplitLeftPercent)
             .FirstOrDefault(m => m.IsPart && string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -1564,7 +1671,6 @@ internal sealed class WindowTracker : IDisposable
         _movedDuringChange.Clear();
         _userMovedDuringChange.Clear();
         _windows.Clear();
-        _splits.Clear();
         foreach (var (hwnd, tw) in appDocked) _windows[hwnd] = tw;
 
         SnapshotAllWindows();
@@ -1770,6 +1876,9 @@ internal sealed class WindowTracker : IDisposable
             if (max > _maxSettleUntil) _maxSettleUntil = max;
             _relayoutPending = true;
             _debounceTimer.Start();
+            // Weitere Änderung: eine anstehende Frage erst nach erneuter Ruhe stellen.
+            _lastDisplayChangeAt = now;
+            if (!_decisionAsked) _decisionDueAt = DateTime.MinValue;
             Log.Info($"{reason} – passe umgeräumte Fenster an, sobald sie ruhen (höchstens {maxSeconds} s)");
         }), null);
     }

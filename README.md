@@ -43,8 +43,14 @@ Außerdem:
   behalten Größe und Lage, auf einer Hälfte maximierte werden im entsprechenden Bereich angedockt, und ein Fenster, das
   einen Bereich ganz ausfüllt, wird nach dem Zurückschalten auf seiner Hälfte maximiert. Ein Fenster, das breiter als ein
   Bereich ist, bezieht sich auf den ganzen Monitor. Verschiebt man in Windows den **Teiler** zwischen zwei nebeneinander
-  angedockten Fenstern (z. B. auf 60 : 40), folgt die Teilung des Monitors diesem Teiler und wird je Monitor gemerkt;
-  ändert man den Wert in den Einstellungen, gilt er wieder für alle Monitore.
+  angedockten Fenstern (z. B. auf 60 : 40), folgt die Teilung des Monitors diesem Teiler und wird je Monitor gemerkt.
+- **Neuer breiter Monitor:** Wird ein Monitor ab 2:1 zum ersten Mal angeschlossen, **fragt die App**, ob er als ein
+  Bildschirm oder als zwei Bereiche (mit welchem Anteil links) behandelt werden soll. Gefragt wird erst, wenn sich einige
+  Sekunden nichts mehr an den Anzeigen ändert – zwei gleichzeitig angeschlossene Monitore, die Windows kurz nacheinander
+  meldet, kommen so in einer Frage. Nach einer Anzeigeänderung ordnet die App die Fenster erst nach der Antwort an
+  (spätestens nach 2 Minuten automatisch). Normale Monitore (Laptop, 16:9) lösen keine Frage aus. Unter Einstellungen →
+  Allgemein stehen die **letzten 5 angeschlossenen Monitore** mit der Wahl *Automatisch / Ein Bildschirm / Zwei Bereiche*
+  und dem Anteil links; die Frage lässt sich dort abschalten.
 - Optional (standardmäßig aus): **Maximieren füllt nur den Bereich** unter dem Mauszeiger – über die Schaltfläche wie
   per Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei Umschalt halten ergibt den ganzen Monitor.
   Windows kennt die Bereiche nicht; das Fenster wird kurz ganz maximiert und dann eingepasst. Ein so eingepasstes Fenster
@@ -213,7 +219,7 @@ Alles liegt in `%AppData%\LSM Display Resizer\`:
 |---|---|
 | `settings.json` | Einstellungen (kann bei beendeter App auch von Hand bearbeitet werden) |
 | `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation (bei angedockten Fenstern samt Bereich). Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden, vorherige Fassung als `.bak`. Zurücksetzen über das Menü (siehe oben) |
-| `splits.json` | vom Windows-Teiler übernommene Teilung breiter Monitore (je Monitor). Löschen = wieder der Wert aus den Einstellungen |
+| `monitors.json` | zuletzt angeschlossene Monitore (höchstens 30) mit der Wahl „ein Bildschirm / zwei Bereiche“ und der Teilung (übernimmt beim ersten Start die frühere `splits.json`). Löschen = bei breiten Monitoren wird wieder gefragt |
 | `log.txt` | Log, max. ca. 1 MB, danach wird nach `log.old.txt` rotiert; Einträge älter als 30 Tage werden täglich entfernt |
 | `Hintergrund\` | erzeugtes Gesamtbild und Sicherung des vorherigen Hintergrundbilds |
 
