@@ -82,8 +82,12 @@ internal sealed class MonitorDecisionDialog : Form
             _rows.Add((m.Key, split, percent));
         }
 
-        var ok = new Button { Text = "Übernehmen", AutoSize = true, DialogResult = DialogResult.OK };
-        var later = new Button { Text = "Später entscheiden", AutoSize = true, DialogResult = DialogResult.Cancel };
+        // Das Fenster wird nicht modal gezeigt (Show) – dort schließt ein Button mit DialogResult das Fenster nicht von
+        // selbst, also ausdrücklich schließen.
+        var ok = new Button { Text = "Übernehmen", AutoSize = true };
+        ok.Click += (_, _) => { DialogResult = DialogResult.OK; Close(); };
+        var later = new Button { Text = "Später entscheiden", AutoSize = true };
+        later.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         Ui.AddRow(table, Ui.ButtonRow(ok, later));
         AcceptButton = ok;
         CancelButton = later;
