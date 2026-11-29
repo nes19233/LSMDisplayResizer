@@ -202,8 +202,13 @@ public class SplitSettingsTests
             {
                 Layouts = new() { ["S:DEL:BLS34Z3"] = new StoredLayout("S:DEL:BLS34Z3#1", false, DockZone.Full) },
             };
+            Assert.Null(entry.Last); // ältere Datei: Anordnung beim Schließen unbekannt
+            entry = entry with { Last = new StoredLayout("S:DEL:BLS34Z3#2", false, DockZone.Full) };
             Assert.True(store.Save([entry], now));
-            Assert.Equal(DockZone.Full, store.Load(now)[0].Layouts!["S:DEL:BLS34Z3"].Dock);
+            var reloaded = store.Load(now)[0];
+            Assert.Equal(DockZone.Full, reloaded.Layouts!["S:DEL:BLS34Z3"].Dock);
+            Assert.Equal("S:DEL:BLS34Z3#2", reloaded.Last!.MonitorId);
+            Assert.Equal(DockZone.Full, reloaded.Last.Dock);
         }
         finally
         {

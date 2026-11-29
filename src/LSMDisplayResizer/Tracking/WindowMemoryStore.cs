@@ -20,7 +20,8 @@ internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? 
 
 /// <summary>
 /// Letzter normaler Zustand der Fenster eines Programms (Schlüssel: Programm und Fensterklasse, z. B.
-/// "claude.exe|chrome_widgetwin_1"), dazu der gemerkte Monitor je Monitorkonstellation.
+/// "claude.exe|chrome_widgetwin_1"), dazu der gemerkte Monitor je Monitorkonstellation und die Anordnung beim Schließen
+/// (<c>Last</c>: frei, maximiert oder angedockt; fehlt in Dateien älterer Versionen → null).
 /// </summary>
 internal sealed record StoredWindow(
     string Identity,
@@ -31,7 +32,8 @@ internal sealed record StoredWindow(
     double Scale,
     double? Aspect,
     Dictionary<string, StoredLayout>? Layouts,
-    DateTime LastUsedUtc);
+    DateTime LastUsedUtc,
+    StoredLayout? Last = null);
 
 /// <summary>
 /// Speichert die Fensterzustände dauerhaft (windows.json im Datenordner), damit sie einen Neustart der App oder des

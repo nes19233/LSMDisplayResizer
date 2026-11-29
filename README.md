@@ -221,7 +221,9 @@ Tastatur/Programm, bevor geprüft wird.
   oder Alt+Tab und wird ausgeblendet, solange ein Vollbildprogramm aktiv ist.
 - **Wieder geöffnete Fenster:** Schließt man ein Programmfenster und öffnet das Programm es später auf einem anderen
   Monitor mit seiner alten Größe (z. B. Outlook nach dem Abdocken), wird es angepasst, als wäre es dorthin verschoben
-  worden.
+  worden. War es beim Schließen **angedockt** oder maximiert (auch beim Herunterfahren), kommt es wieder so an seinen
+  Platz: in einer bekannten Konstellation wie zuletzt dort, sonst wie nach einem Monitorwechsel – ein Fenster, das einen
+  Bereich des breiten Monitors ausfüllte, wird z. B. auf dem Laptop allein maximiert.
 - **Anordnung pro Monitorkonstellation:** Die App merkt sich für jede Kombination angeschlossener Monitore (erkannt an
   der EDID-Seriennummer, weil Windows Geräte-IDs beim Andocken oft neu vergibt), auf welchem Monitor jedes Fenster lag. Wechselt man z. B. vom Laptop allein wieder auf Laptop + zwei
   Monitore, kommt jedes Fenster auf seinen Monitor zurück. Gemerkt wird nur der Monitor: Größe und Position normaler

@@ -57,7 +57,10 @@ resized by hand every time. LSM Display Resizer does that for you.
   maximized or minimized), it asks Windows for the normal size. A restored window that is still larger than the screen
   is fitted with the same shape.
 - **Reopened windows:** when a program window is closed and the program later opens it on another monitor with its old
-  size (e.g. Outlook after undocking), the window is adjusted as if it had been moved there.
+  size (e.g. Outlook after undocking), the window is adjusted as if it had been moved there. If it was **snapped** or
+  maximized when closed (also at shutdown), it goes back to the matching place: as last time in a known monitor setup,
+  otherwise as after a monitor change – e.g. a window that filled an area of the wide monitor is maximized on the laptop
+  alone.
 - **Wallpaper across monitors:** one large image is spread seamlessly over all monitors (by physical size via EDID or by
   pixels), recreated automatically when the monitor arrangement changes. Picture-by-picture halves of one monitor are
   detected. The previous wallpaper is backed up and can be restored; if Windows does not accept a new image, the previous

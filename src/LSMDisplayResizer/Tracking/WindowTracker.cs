@@ -137,6 +137,24 @@ internal sealed class WindowTracker : IDisposable
         public bool IsAppDockedAt(Rectangle frame) => AppDocked && IsNear(frame, DockFrame);
 
         /// <summary>
+        /// Letzten freien Zustand eines geschlossenen Fensters übernehmen – Ausgangsbasis, wenn ein Fenster angedockt
+        /// geschlossen wurde und mit der angedockten Größe wieder aufgeht.
+        /// </summary>
+        public void UseNormalFrom(ClosedWindow closed)
+        {
+            ClearDock();
+            MonitorId = closed.MonitorId;
+            MonitorName = closed.MonitorName;
+            PhysicalId = string.Empty; // unbekannt – zählt nicht als derselbe Bildschirm
+            Frame = closed.Frame;
+            WorkArea = closed.WorkArea;
+            Scale = closed.Scale;
+            Aspect = closed.Aspect;
+            HasNormalFrame = true;
+            WasMaxOrMin = false;
+        }
+
+        /// <summary>
         /// Merkt sich den normalen Rahmen samt Monitor. Ohne <paramref name="frame"/> (maximiert/angeordnet)
         /// bleibt alles unverändert – der letzte normale Zustand ist die Ausgangsbasis für die nächste Anpassung.
         /// </summary>
@@ -193,22 +211,27 @@ internal sealed class WindowTracker : IDisposable
     /// Letzter normaler Zustand eines geschlossenen Fensters (je Programm und Fensterklasse), samt gemerktem Monitor je
     /// Monitorkonstellation. Wird dauerhaft gespeichert (siehe <see cref="WindowMemoryStore"/>).
     /// </summary>
+    /// <param name="Last">Anordnung beim Schließen (frei, maximiert, angedockt) – siehe <see cref="TryReopenArranged"/>.</param>
     private sealed record ClosedWindow(string MonitorId, string MonitorName, Rectangle Frame, Rectangle WorkArea, double Scale,
-        double? Aspect, IReadOnlyDictionary<string, LayoutEntry> Layouts, DateTime LastUsedUtc)
+        double? Aspect, IReadOnlyDictionary<string, LayoutEntry> Layouts, DateTime LastUsedUtc, LayoutEntry? Last = null)
     {
         public static ClosedWindow Of(TrackedWindow tw, DateTime nowUtc) =>
             new(tw.MonitorId, tw.MonitorName, tw.Frame, tw.WorkArea, tw.Scale, tw.Aspect,
-                new Dictionary<string, LayoutEntry>(tw.Layouts, StringComparer.OrdinalIgnoreCase), nowUtc);
+                new Dictionary<string, LayoutEntry>(tw.Layouts, StringComparer.OrdinalIgnoreCase), nowUtc, tw.Last);
 
         public StoredWindow ToStored(string identity) =>
             new(identity, MonitorId, MonitorName, StoredRect.From(Frame), StoredRect.From(WorkArea), Scale, Aspect,
-                Layouts.ToDictionary(p => p.Key, p => new StoredLayout(p.Value.MonitorId, p.Value.Maximized, p.Value.Dock)), LastUsedUtc);
+                Layouts.ToDictionary(p => p.Key, p => ToStoredLayout(p.Value)), LastUsedUtc,
+                Last is { } last ? ToStoredLayout(last) : null);
 
         public static ClosedWindow FromStored(StoredWindow s) =>
             new(s.MonitorId, s.MonitorName, s.Frame.ToRectangle(), s.WorkArea.ToRectangle(), s.Scale, s.Aspect,
-                (s.Layouts ?? []).ToDictionary(p => p.Key, p => new LayoutEntry(p.Value.MonitorId, p.Value.Maximized, p.Value.Dock),
-                    StringComparer.OrdinalIgnoreCase),
-                s.LastUsedUtc);
+                (s.Layouts ?? []).ToDictionary(p => p.Key, p => FromStoredLayout(p.Value), StringComparer.OrdinalIgnoreCase),
+                s.LastUsedUtc, s.Last is { } last ? FromStoredLayout(last) : null);
+
+        private static StoredLayout ToStoredLayout(LayoutEntry e) => new(e.MonitorId, e.Maximized, e.Dock);
+
+        private static LayoutEntry FromStoredLayout(StoredLayout s) => new(s.MonitorId, s.Maximized, s.Dock);
     }
 
     /// <summary>Höchstzahl gemerkter geschlossener Fenster (älteste fallen heraus).</summary>
@@ -752,7 +775,10 @@ internal sealed class WindowTracker : IDisposable
             var monitor = _monitors.FromWindow(hwnd);
             if (monitor != null)
             {
+                bool isNew = !_windows.ContainsKey(hwnd);
                 var tw = GetOrAdd(hwnd, trigger == Trigger.Snapshot ? DateTime.MinValue : DateTime.UtcNow, snap);
+                // Maximiert geöffnet: kann ein Programm sein, das zuletzt in einem Bereich angedockt war (siehe CheckReopened).
+                if (isNew && reason == SkipReason.Maximized) ScheduleReopenCheck(hwnd, tw, DateTime.UtcNow);
                 // Eingefroren (Anzeigeänderung/Ersatzanzeige): Zustand von vorher behalten – Windows staucht beim
                 // Umräumen Fenster auf volle Höhe, das ist kein Andocken durch den Benutzer.
                 if (!Frozen)
@@ -847,9 +873,13 @@ internal sealed class WindowTracker : IDisposable
         {
             if (!_settings.Enabled || !_windows.TryGetValue(hwnd, out var tw) || tw.InMoveSize) return;
             var reason = WindowInspector.Check(hwnd, _excluded, out var snap);
-            if (reason != SkipReason.None || snap == null) return;
+            if (snap == null || reason is not (SkipReason.None or SkipReason.Maximized)) return;
             var physical = _monitors.FromWindow(hwnd);
-            if (physical == null || WindowInspector.IsFullScreen(snap, physical.Bounds) || IsFullHeight(snap, physical)) return;
+            if (physical == null || WindowInspector.IsFullScreen(snap, physical.Bounds)) return;
+            // Angedockt oder maximiert geschlossen (z. B. beim Herunterfahren): an den entsprechenden Platz – vor der Prüfung
+            // auf volle Höhe, denn angedockte Fenster gehen meist mit der angedockten Größe als normale Fenster wieder auf.
+            if (TryReopenArranged(hwnd, snap, reason, physical, tw, closed)) return;
+            if (reason != SkipReason.None || IsFullHeight(snap, physical)) return;
             var monitor = Reference(physical, snap.FrameRect);
 
             bool otherMonitor = !string.Equals(closed.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
@@ -1292,6 +1322,47 @@ internal sealed class WindowTracker : IDisposable
         }
 
         changed = DockInto(hwnd, snap, tw, target, zone, "war angedockt");
+        return true;
+    }
+
+    /// <summary>
+    /// Fenster, das angedockt geschlossen wurde (z. B. beim Herunterfahren), geht wieder auf: Programme öffnen es dann
+    /// meist mit der angedockten Größe als normales Fenster. Ist die Anordnung für die aktuelle Konstellation bekannt, gilt
+    /// sie; sonst wie nach einem Monitorwechsel – ein ausgefüllter Bereich wird auf einem ganzen Monitor (z. B. dem
+    /// Laptop allein) maximiert, ein anderer Bereich bleibt angedockt. Die freie Größe von vor dem Andocken bleibt die
+    /// Ausgangsbasis. Rückgabe: erledigt.
+    /// </summary>
+    private bool TryReopenArranged(IntPtr hwnd, WindowSnapshot snap, SkipReason reason, MonitorDescriptor physical,
+        TrackedWindow tw, ClosedWindow closed)
+    {
+        bool maximizedNow = reason == SkipReason.Maximized;
+        if (closed.Last is not { IsArranged: true } && !maximizedNow) return false;
+        const string context = "neu geöffnet";
+
+        // Bekannte Konstellation: dort zuletzt maximiert oder angedockt → wieder so.
+        LayoutEntry? known = _settings.RestoreLayoutPerConfiguration && tw.Layouts.TryGetValue(CurrentConfigKey(), out var e) ? e : null;
+        if (known is { Maximized: true } max && FindMonitor(max.MonitorId) is { } maxTarget)
+        {
+            if (maximizedNow && string.Equals(physical.Key, maxTarget.Whole.Key, StringComparison.OrdinalIgnoreCase)) return true;
+            tw.UseNormalFrom(closed);
+            MaximizeOn(hwnd, snap, tw, maxTarget, context + ", gemerkte Anordnung dieser Konstellation");
+            return true;
+        }
+        if (known is { Dock: { } zone } dock && FindMonitor(dock.MonitorId) is { } area)
+        {
+            tw.UseNormalFrom(closed);
+            DockInto(hwnd, snap, tw, area, zone, context + ", gemerkte Anordnung dieser Konstellation");
+            return true;
+        }
+        if (known is { IsArranged: false }) return false; // in dieser Konstellation zuletzt frei → normale Logik
+
+        // Unbekannte Konstellation: wie nach einem Monitorwechsel von der Anordnung beim Schließen aus.
+        if (closed.Last is not { IsArranged: true } last) return false;
+        if (last.Maximized && FindMonitor(last.MonitorId) is not { IsPart: true }) return false; // das Programm maximiert selbst
+        tw.UseNormalFrom(closed);
+        tw.Last = last;
+        if (!TryMapArrangement(hwnd, snap, physical, tw, out _))
+            Log.Debug($"{snap.Describe()}: {context}, beim Schließen angeordnet – kein passender Platz gefunden");
         return true;
     }
 
