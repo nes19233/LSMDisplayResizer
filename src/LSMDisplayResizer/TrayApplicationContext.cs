@@ -25,6 +25,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _logItem;
     private readonly ToolStripMenuItem _exitItem;
     private readonly ToolStripMenuItem _updateItem;
+    private readonly ToolStripMenuItem _resetItem;
     private readonly Icon _iconActive;
     private readonly Icon _iconPaused;
     private readonly RegisteredWaitHandle _activateWait;
@@ -73,6 +74,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Visible = !UpdateService.DisabledByPolicy,
         };
         _menu.Items.Add(_updateItem);
+        _resetItem = new ToolStripMenuItem("Gemerkte Fensteranordnung zurücksetzen …", null, (_, _) => ResetMemory(null));
+        _menu.Items.Add(_resetItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_exitItem);
         ApplyMenuTexts();
@@ -146,6 +149,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _pausedItem.Text = L.T("Pausiert");
         _settingsItem.Text = L.T("Einstellungen …");
         _logItem.Text = L.T("Log anzeigen …");
+        _resetItem.Text = L.T("Gemerkte Fensteranordnung zurücksetzen …");
         _exitItem.Text = L.T("Beenden");
         _updateItem.Text = _availableUpdate != null
             ? L.F("Update auf Version {0} installieren …", _availableUpdate.Version)
@@ -207,7 +211,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 return;
             }
 
-            _settingsForm = new SettingsForm(_settings.Clone(), _monitors, _wallpaper, ApplySettings, ShowLog, ReopenSettings, CheckForUpdates);
+            _settingsForm = new SettingsForm(_settings.Clone(), _monitors, _wallpaper, ApplySettings, ShowLog, ReopenSettings, CheckForUpdates,
+                ResetMemory);
             _settingsForm.FormClosed += (_, _) => _settingsForm = null;
             _settingsForm.Show();
             BringToFront(_settingsForm);
@@ -216,6 +221,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Log.Error("Einstellungsfenster konnte nicht geöffnet werden", ex);
         }
+    }
+
+    /// <summary>Gemerkte Fensterzustände löschen und die aktuelle Anordnung neu merken (nach Rückfrage).</summary>
+    private void ResetMemory(IWin32Window? owner)
+    {
+        var answer = MessageBox.Show(owner,
+            L.T("Alle gemerkten Fenstergrößen, Monitore und Anordnungen je Monitorkonstellation werden gelöscht, ebenso die vom " +
+                "Windows-Teiler übernommene Teilung. Danach merkt sich die App die aktuelle Anordnung der offenen Fenster neu.") +
+            "\n\n" + L.T("Fortfahren?"),
+            AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) return;
+
+        int count = _tracker.ResetMemory();
+        string message = count < 0
+            ? L.T("Gerade läuft eine Anzeigeänderung – bitte in ein paar Sekunden erneut versuchen.")
+            : L.F("Gemerkte Fensteranordnung zurückgesetzt – {0} offene Fenster neu gemerkt.", count);
+        MessageBox.Show(owner, message, AppInfo.Name, MessageBoxButtons.OK,
+            count < 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
     }
 
     private void ShowLog()

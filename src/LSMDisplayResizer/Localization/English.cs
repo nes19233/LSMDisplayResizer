@@ -48,6 +48,16 @@ internal static class English
         ["Gilt für die Maximieren-Schaltfläche und den Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei die Umschalttaste halten ergibt den ganzen Monitor. Windows selbst kennt die Bereiche nicht: Das Fenster wird kurz ganz maximiert und dann eingepasst."] =
             "Applies to the maximize button and double-clicking the title bar. Maximizing again, or holding Shift while maximizing, fills the whole monitor. Windows itself doesn't know the areas: the window is briefly maximized fully and then fitted.",
         [", linker Bereich"] = ", left area",
+        ["Gemerkte Fensteranordnung zurücksetzen …"] = "Reset remembered window layout …",
+        ["Alle gemerkten Fenstergrößen, Monitore und Anordnungen je Monitorkonstellation werden gelöscht, ebenso die vom Windows-Teiler übernommene Teilung. Danach merkt sich die App die aktuelle Anordnung der offenen Fenster neu."] =
+            "All remembered window sizes, monitors and layouts per monitor setup are deleted, as well as the split taken over from the Windows divider. The app then remembers the current layout of the open windows.",
+        ["Fortfahren?"] = "Continue?",
+        ["Gerade läuft eine Anzeigeänderung – bitte in ein paar Sekunden erneut versuchen."] =
+            "A display change is in progress – please try again in a few seconds.",
+        ["Gemerkte Fensteranordnung zurückgesetzt – {0} offene Fenster neu gemerkt."] =
+            "Remembered window layout reset – {0} open windows remembered anew.",
+        ["Löscht alles Gemerkte (Größen, Monitore, Anordnungen je Konstellation) und merkt sich die aktuelle Anordnung der offenen Fenster neu – z. B. wenn sich falsche Größen festgesetzt haben."] =
+            "Deletes everything remembered (sizes, monitors, layouts per setup) and remembers the current layout of the open windows – e.g. if wrong sizes have stuck.",
         ["Keine Monitore oder kein gültiges Bild."] = "No monitors or no valid image.",
         [", rechter Bereich"] = ", right area",
         ["Nach An-/Abdocken und Monitorwechseln Fenster anpassen, höchstens warten:"] = "Adjust windows after docking/undocking and monitor changes, wait at most:",

@@ -39,6 +39,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _chkUpdates;
     private readonly ComboBox _cmbLanguage;
     private readonly Action _reopen;
+    private readonly Action<IWin32Window?> _resetMemory;
     private readonly string _initialLanguage;
 
     // Regeln
@@ -58,8 +59,10 @@ internal sealed class SettingsForm : Form
     private Keys _hotkey;
 
     public SettingsForm(AppSettings settings, MonitorManager monitors, WallpaperService wallpaper,
-        Func<AppSettings, string?> apply, Action showLog, Action reopen, Action<IWin32Window?> checkForUpdates)
+        Func<AppSettings, string?> apply, Action showLog, Action reopen, Action<IWin32Window?> checkForUpdates,
+        Action<IWin32Window?> resetMemory)
     {
+        _resetMemory = resetMemory;
         _settings = settings;
         _reopen = reopen;
         _initialLanguage = settings.Language;
@@ -149,6 +152,12 @@ internal sealed class SettingsForm : Form
                                    "Monitor zurück, auf dem es in dieser Konstellation zuletzt war. Die Größe wird dabei wie bei jedem " +
                                    "Monitorwechsel vom letzten nicht-maximierten Zustand aus umgerechnet, maximierte bleiben maximiert. Monitore werden an ihrer Seriennummer erkannt. Gilt für Fenster, die zwischendurch " +
                                    "geöffnet bleiben.", hint: true, indent: 20));
+        var btnReset = new Button { Text = "Gemerkte Fensteranordnung zurücksetzen …", AutoSize = true, Margin = new Padding(23, 3, 3, 3) };
+        btnReset.Click += (_, _) => _resetMemory(this);
+        Ui.AddRow(general, btnReset);
+        Ui.AddRow(general, Ui.Text("Löscht alles Gemerkte (Größen, Monitore, Anordnungen je Konstellation) und merkt sich die aktuelle " +
+                                   "Anordnung der offenen Fenster neu – z. B. wenn sich falsche Größen festgesetzt haben.",
+            hint: true, indent: 20));
 
         var dockRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         _chkAfterDisplayChange = Ui.Check("Nach An-/Abdocken und Monitorwechseln Fenster anpassen, höchstens warten:");

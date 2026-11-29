@@ -49,6 +49,13 @@ resized by hand every time. LSM Display Resizer does that for you.
   double-clicking the title bar. Maximizing again or holding Shift fills the whole monitor. Windows doesn't know the
   areas; the window is briefly maximized fully and then fitted. For Windows such a window is a normal window: when you
   drag it out, the app restores its previous (converted) size.
+- **Basic rule on a monitor change:** the window's last state counts. Free windows are converted proportionally and stay
+  free; a window maximized on a normal monitor fills an area of a split wide monitor (the one it last used on that
+  monitor); a window filling an area is maximized on a normal monitor (e.g. the laptop); after restoring or dragging it
+  out, its last free size is converted to the current monitor. Windows the app snapped itself stay snapped until you move
+  or resize them with the mouse – small size changes a program makes on its own are never remembered as its free size.
+- **Reset remembered window layout** (tray menu or Settings → General): forgets everything and remembers the current
+  layout of the open windows anew; the previous state is kept as `windows.json.bak`.
 - The window memory is saved per program in `%AppData%\LSM Display Resizer\windows.json` (every 5 minutes and on exit)
   and survives restarts of the app or the computer. Entries unused for 90 days are removed, at most 200 programs are
   kept. Log entries older than 30 days are removed daily.

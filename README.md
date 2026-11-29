@@ -49,6 +49,20 @@ Außerdem:
   per Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei Umschalt halten ergibt den ganzen Monitor.
   Windows kennt die Bereiche nicht; das Fenster wird kurz ganz maximiert und dann eingepasst. Ein so eingepasstes Fenster
   ist für Windows ein normales Fenster: Zieht man es heraus, setzt die App die Größe von vorher (umgerechnet) zurück.
+- **Grundregel beim Monitorwechsel:** Es zählt immer der letzte Zustand des Fensters.
+  - *Frei* (nicht maximiert, nicht angedockt): wird proportional umgerechnet und bleibt frei.
+  - *Maximiert* auf einem normalen Monitor: auf einem geteilten breiten Monitor füllt es einen Bereich aus („quasi
+    maximiert“) – den, in dem es zuletzt auf diesem Monitor war; ohne Teilung bleibt es maximiert.
+  - *Einen Bereich ausfüllend* auf dem breiten Monitor: auf einem normalen Monitor (z. B. dem Laptop) maximiert.
+  - Wird es danach verkleinert bzw. herausgezogen, gilt die letzte freie Größe, umgerechnet auf den aktuellen Monitor.
+- Von der App angedockte Fenster bleiben angedockt, bis man sie selbst mit der Maus verschiebt oder am Rand zieht –
+  passt ein Programm seine Größe von sich aus leicht an (z. B. nach einem Skalierungswechsel), wird das nie als freie Größe
+  gemerkt. Windows' eigenes Andocken per Tastenkombination auszulösen wäre unzuverlässig (nur für das Fenster im
+  Vordergrund, Tastendrücke könnten beim Tippen im falschen Fenster landen, immer 50 : 50), deshalb setzt die App die
+  Fenster selbst in den Bereich.
+- **Gemerkte Fensteranordnung zurücksetzen** (Rechtsklick auf das Symbol oder Einstellungen → Allgemein): löscht alles
+  Gemerkte und merkt sich die aktuelle Anordnung der offenen Fenster neu – z. B. wenn sich falsche Größen festgesetzt haben.
+  Der vorherige Stand bleibt als `windows.json.bak`.
 - Die unsichtbaren Fensterränder von Windows 10/11 werden herausgerechnet – Größen beziehen sich auf den sichtbaren Rahmen.
 - Die App ist Per-Monitor-DPI-aware (V2), alle Größen sind echte Pixel.
 - Monitore werden über ihre Geräte-ID wiedererkannt (nicht nur über „DISPLAY1“). Wird ein Monitor an einen anderen
@@ -198,7 +212,7 @@ Alles liegt in `%AppData%\LSM Display Resizer\`:
 | Datei | Inhalt |
 |---|---|
 | `settings.json` | Einstellungen (kann bei beendeter App auch von Hand bearbeitet werden) |
-| `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation (bei angedockten Fenstern samt Bereich). Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden. Löschen bei beendeter App = alles vergessen |
+| `windows.json` | gemerkte Fenster je Programm: letzte normale Größe, Monitor, Form und Monitor je Konstellation (bei angedockten Fenstern samt Bereich). Übersteht Neustarts; Einträge, die 90 Tage nicht benutzt wurden, fallen heraus, höchstens 200 Programme. Gespeichert alle 5 Minuten und beim Beenden, vorherige Fassung als `.bak`. Zurücksetzen über das Menü (siehe oben) |
 | `splits.json` | vom Windows-Teiler übernommene Teilung breiter Monitore (je Monitor). Löschen = wieder der Wert aus den Einstellungen |
 | `log.txt` | Log, max. ca. 1 MB, danach wird nach `log.old.txt` rotiert; Einträge älter als 30 Tage werden täglich entfernt |
 | `Hintergrund\` | erzeugtes Gesamtbild und Sicherung des vorherigen Hintergrundbilds |
