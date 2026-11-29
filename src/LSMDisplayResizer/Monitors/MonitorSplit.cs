@@ -122,6 +122,23 @@ internal static class MonitorSplit
                Parts(whole, leftPercent ?? 50).Any(p => p.WorkArea == oldWork);
     }
 
+    /// <summary>
+    /// Bezugsbereich auf einem (anderen) Monitor für eine gemerkte Größe: Bezog sie sich auf einen ganzen breiten Monitor
+    /// (Fenster breiter als ein Bereich, oder aus einer älteren Version), wieder auf den ganzen Monitor – sonst auf den
+    /// Bereich, in dem <paramref name="point"/> liegt (Mauszeiger bzw. Mitte des Fensters). So bleibt das Verhältnis
+    /// erhalten: 80 % eines Bereichs werden nie 80 % des ganzen breiten Monitors.
+    /// </summary>
+    /// <param name="oldWork">Arbeitsbereich, auf den sich die gemerkte Größe bezog.</param>
+    public static MonitorDescriptor AreaFor(MonitorDescriptor monitor, Rectangle oldWork, Point point, double? leftPercent)
+    {
+        var parts = Parts(monitor, leftPercent);
+        if (parts.Count == 0 || IsWideWorkArea(oldWork)) return monitor;
+        return parts.FirstOrDefault(p => point.X < p.WorkArea.Right) ?? parts[^1];
+    }
+
+    /// <summary>Arbeitsbereich eines ganzen breiten Monitors (ohne Taskleiste noch breiter als der Monitor).</summary>
+    public static bool IsWideWorkArea(Rectangle work) => work.Height > 0 && work.Width >= MinAspect * work.Height;
+
     /// <summary>Bereich unter einem Punkt (z. B. dem Mauszeiger); null, wenn der Punkt nicht auf einem Bereich liegt.</summary>
     public static MonitorDescriptor? PartAt(MonitorDescriptor monitor, Point point, double? leftPercent) =>
         Parts(monitor, leftPercent).FirstOrDefault(p => p.Bounds.Contains(point));

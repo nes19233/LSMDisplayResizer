@@ -40,6 +40,22 @@ public class DividerTests
     }
 
     [Fact]
+    public void AreaFor_KeepsRelationOfRememberedSize()
+    {
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+            StableKey: "S:X");
+        // Outlook: freie Größe auf dem rechten Bereich (1720 breit) gemerkt, rechts herausgezogen → rechter Bereich,
+        // nicht der ganze Monitor (sonst 1493 → 2986).
+        Assert.Equal("S:X#2", MonitorSplit.AreaFor(wide, new Rectangle(1720, 0, 1720, 1392), new Point(2500, 10), 50).Key);
+        // Vom Laptop (16:10): Bereich unter der Fenstermitte.
+        Assert.Equal("S:X#1", MonitorSplit.AreaFor(wide, new Rectangle(0, 0, 2880, 1716), new Point(900, 500), 50).Key);
+        // Größe bezog sich auf einen ganzen breiten Monitor → wieder der ganze Monitor.
+        Assert.Equal("S:X", MonitorSplit.AreaFor(wide, new Rectangle(0, 0, 3440, 1392), new Point(900, 500), 50).Key);
+        // Nicht geteilt → der Monitor.
+        Assert.Equal("S:X", MonitorSplit.AreaFor(wide, new Rectangle(0, 0, 1720, 1392), new Point(900, 500), null).Key);
+    }
+
+    [Fact]
     public void SplitMemory_SavesAndLoads()
     {
         string dir = Path.Combine(Path.GetTempPath(), "LSMDisplayResizer.Tests", Guid.NewGuid().ToString("N"));

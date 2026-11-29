@@ -592,7 +592,7 @@ internal sealed class WindowTracker : IDisposable
             return;
         }
 
-        OnMonitorChanged(snap, previous, monitor, trigger == Trigger.Drag, tw);
+        OnMonitorChanged(snap, previous, ConversionTarget(monitor, previous, snap.FrameRect), trigger == Trigger.Drag, tw);
     }
 
     /// <summary>Zustand des Fensters auf dem vorherigen Monitor.</summary>
@@ -874,7 +874,8 @@ internal sealed class WindowTracker : IDisposable
             }
 
             var previous = new MonitorChange(closed.MonitorName, closed.WorkArea, closed.Frame, closed.Scale, closed.Aspect);
-            OnMonitorChanged(snap, previous, monitor, byDrag: false, tw, " (neu geöffnet, dort zuletzt geschlossen)");
+            OnMonitorChanged(snap, previous, ConversionTarget(monitor, previous, snap.FrameRect), byDrag: false, tw,
+                " (neu geöffnet, dort zuletzt geschlossen)");
         }
         catch (Exception ex)
         {
@@ -1050,7 +1051,7 @@ internal sealed class WindowTracker : IDisposable
             RememberLayout(tw, monitor, maximized: false);
             if (!adjust) return false;
 
-            OnMonitorChanged(snap, previous, monitor, byDrag: false, tw);
+            OnMonitorChanged(snap, previous, ConversionTarget(monitor, previous, snap.FrameRect), byDrag: false, tw);
             return true;
         }
         catch (Exception ex)
@@ -1113,9 +1114,15 @@ internal sealed class WindowTracker : IDisposable
         // nicht-maximierten Zustand aus umgerechnet – Änderungen auf dem anderen Monitor bleiben so erhalten.
         if (!tw.HasNormalFrame) return false;
         var previous = MonitorChange.Of(tw);
-        // Ganzer geteilter Monitor gemerkt (z. B. aus einer älteren Version): Bezugsbereich nach der umgerechneten Größe.
-        if (!target.IsPart && TargetFrame(snap, previous, target, keepPosition: false) is (Rectangle rough, _, _))
-            target = Reference(target, rough);
+        // Ganzer geteilter Monitor gemerkt: Bereich nach der übertragenen Lage der Fenstermitte (bzw. der ganze Monitor, wenn
+        // sich die Größe auf einen ganzen breiten Monitor bezog).
+        if (!target.IsPart && previous.OldWorkArea.Width > 0)
+        {
+            var old = previous.OldWorkArea;
+            double relX = (previous.OldFrame.Left + previous.OldFrame.Width / 2.0 - old.Left) / old.Width;
+            var center = new Point(target.WorkArea.Left + (int)(relX * target.WorkArea.Width), target.WorkArea.Top);
+            target = MonitorSplit.AreaFor(target, old, center, SplitFor(target));
+        }
         if (TargetFrame(snap, previous, target, keepPosition: false) is not (Rectangle targetFrame, string how, var aspect)) return false;
         if (sameMonitor && targetFrame == snap.FrameRect)
         {
@@ -1165,6 +1172,19 @@ internal sealed class WindowTracker : IDisposable
     /// <summary>Bezugsbereich eines freien Fensters: bei geteilten breiten Monitoren der Bereich, sonst der Monitor.</summary>
     private MonitorDescriptor Reference(MonitorDescriptor physical, Rectangle frame) =>
         MonitorSplit.ForFrame(physical, frame, SplitFor(physical));
+
+    /// <summary>
+    /// Ziel einer Umrechnung auf einen anderen Monitor. Der Bereich wird nach der Lage des Fensters gewählt, nicht nach
+    /// seiner (noch nicht umgerechneten) Breite – sonst würde ein in Pixeln breites Fenster vom Laptop auf den ganzen
+    /// breiten Monitor bezogen (siehe <see cref="MonitorSplit.AreaFor"/>).
+    /// </summary>
+    /// <param name="current">Bezugsbereich nach dem aktuellen Rahmen.</param>
+    private MonitorDescriptor ConversionTarget(MonitorDescriptor current, MonitorChange previous, Rectangle frame)
+    {
+        var whole = current.Whole;
+        var center = new Point(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2);
+        return MonitorSplit.AreaFor(whole, previous.OldWorkArea, center, SplitFor(whole));
+    }
 
     /// <summary>Monitor oder Bereich mit dieser Kennung in der aktuellen Konstellation.</summary>
     private MonitorDescriptor? FindMonitor(string key) =>
@@ -1300,14 +1320,17 @@ internal sealed class WindowTracker : IDisposable
 
         var previous = MonitorChange.Of(tw);
         tw.ClearDock();
-        // Bezugsbereich: erst grob nach der umgerechneten Größe auf dem ganzen Monitor, dann genau (ein Fenster, das breiter
-        // als ein Bereich ist, bezieht sich auf den ganzen Monitor).
-        if (TargetFrame(snap, previous, physical, keepPosition: true) is not (Rectangle rough, _, _)) return false;
-        var target = Reference(physical, new Rectangle(snap.FrameRect.Location, rough.Size));
+        // Bezugsbereich: der Bereich unter dem Mauszeiger – oder der ganze Monitor, wenn sich die freie Größe auf einen ganzen
+        // breiten Monitor bezog.
+        bool hasCursor = GetCursorPos(out POINT cursor);
+        var point = hasCursor && physical.Bounds.Contains(cursor.X, cursor.Y)
+            ? new Point(cursor.X, cursor.Y)
+            : new Point(snap.FrameRect.Left + snap.FrameRect.Width / 2, snap.FrameRect.Top + snap.FrameRect.Height / 2);
+        var target = MonitorSplit.AreaFor(physical, previous.OldWorkArea, point, SplitFor(physical));
         if (TargetFrame(snap, previous, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
 
         // Mauszeiger an derselben relativen Stelle der Titelleiste halten.
-        if (GetCursorPos(out POINT cursor) && snap.FrameRect.Width > 0 &&
+        if (hasCursor && snap.FrameRect.Width > 0 &&
             cursor.X >= snap.FrameRect.Left && cursor.X <= snap.FrameRect.Right)
         {
             double rel = (double)(cursor.X - snap.FrameRect.Left) / snap.FrameRect.Width;
