@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using LSMDisplayResizer.Logging;
 using LSMDisplayResizer.Settings;
@@ -67,6 +69,13 @@ internal sealed class UpdateService : IDisposable
         try
         {
             var release = await CheckAsync(CancellationToken.None).ConfigureAwait(false);
+            // Installation für alle Benutzer, aber der Benutzer kann keine Administratorrechte erhalten (normales
+            // Domänenkonto): kein tägliches Angebot, das er nicht ausführen kann – Updates verteilt dann die IT.
+            if (release != null && InstallKind == InstallKind.PerMachine && !CanElevate())
+            {
+                Log.Info("Update verfügbar, aber ohne Administratorrechte nicht installierbar – kein Hinweis (Verteilung durch die IT)");
+                return;
+            }
             if (release != null) _ui.Post(_ => UpdateAvailable?.Invoke(release), null);
         }
         catch (Exception ex)
@@ -79,6 +88,30 @@ internal sealed class UpdateService : IDisposable
             Interlocked.Exchange(ref _checking, 0);
         }
     }
+
+    /// <summary>
+    /// Kann der Benutzer Administratorrechte erhalten? Bereits erhöht/UAC aus und Administrator, oder Administrator mit
+    /// eingeschränktem Token (UAC fragt dann nur nach Bestätigung). Ein normaler Benutzer bräuchte fremde Anmeldedaten.
+    /// </summary>
+    internal static bool CanElevate()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return true;
+            const int TokenElevationType = 18, TokenElevationTypeLimited = 3;
+            return GetTokenInformation(identity.Token, TokenElevationType, out int type, sizeof(int), out _) &&
+                   type == TokenElevationTypeLimited;
+        }
+        catch
+        {
+            return true; // im Zweifel wie bisher anbieten
+        }
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(IntPtr token, int infoClass, out int info, int length, out int returnLength);
 
     /// <summary>Fragt das neueste Release ab. Rückgabe: neuere Version oder null, wenn die App aktuell ist.</summary>
     public static async Task<ReleaseInfo?> CheckAsync(CancellationToken ct)

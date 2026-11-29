@@ -102,6 +102,12 @@ internal static class WallpaperSetter
             SetViaLegacyApi(solidColor ? string.Empty : path, backup.WallpaperStyle, backup.TileWallpaper);
         }
 
+        // Sicherung nur löschen, wenn das eigene Bild wirklich weg ist – sonst wäre der vorherige Hintergrund verloren.
+        if (IsOwnImage(CaptureCurrent().Path) && !solidColor)
+        {
+            Log.Warn("Vorheriger Hintergrund konnte nicht wiederhergestellt werden – die Sicherung bleibt erhalten");
+            return false;
+        }
         File.Delete(BackupFile);
         Log.Info(solidColor
             ? "Vorheriger Hintergrund wiederhergestellt: Volltonfarbe"
@@ -217,6 +223,21 @@ internal static class WallpaperSetter
         }
     }
 
+    /// <summary>Ein von dieser App erzeugtes Gesamtbild (nicht die Sicherung des vorherigen Hintergrunds).</summary>
+    public static bool IsOwnImage(string path) =>
+        path.StartsWith(OutputDirectory, StringComparison.OrdinalIgnoreCase) &&
+        Path.GetFileName(path).StartsWith("gespannt-", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Der Benutzer hat den Hintergrund inzwischen selbst geändert (anderes Bild, Volltonfarbe, Diashow, Windows-Blickpunkt)
+    /// – dann darf die App ihn nicht automatisch überschreiben.
+    /// </summary>
+    public static bool UserChangedWallpaper()
+    {
+        var current = CaptureCurrent();
+        return current.BackgroundType is 1 or 2 or 3 || !IsOwnImage(current.Path);
+    }
+
     private static bool IsTranscoded(string path) =>
         Path.GetFileName(path).StartsWith("TranscodedWallpaper", StringComparison.OrdinalIgnoreCase);
 
@@ -320,7 +341,7 @@ internal static class WallpaperSetter
 
         using var key = Registry.CurrentUser.OpenSubKey(DesktopKey);
         string wallpaper = key?.GetValue("Wallpaper") as string ?? string.Empty;
-        if (wallpaper.StartsWith(OutputDirectory, StringComparison.OrdinalIgnoreCase)) return;
+        if (IsOwnImage(wallpaper)) return;
 
         Directory.CreateDirectory(OutputDirectory);
 
@@ -331,7 +352,9 @@ internal static class WallpaperSetter
             string ext = Path.GetExtension(wallpaper);
             if (string.IsNullOrEmpty(ext)) ext = ".jpg";
             savedCopy = Path.Combine(OutputDirectory, "vorheriger-hintergrund" + ext);
-            File.Copy(wallpaper, savedCopy, overwrite: true);
+            // Nach einer Wiederherstellung zeigt Windows evtl. genau diese Kopie – dann ist sie schon gesichert.
+            if (!string.Equals(Path.GetFullPath(wallpaper), Path.GetFullPath(savedCopy), StringComparison.OrdinalIgnoreCase))
+                File.Copy(wallpaper, savedCopy, overwrite: true);
         }
 
         var backup = new Backup(

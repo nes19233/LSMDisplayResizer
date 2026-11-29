@@ -103,7 +103,15 @@ aktualisieren“ fragt dann über Windows nach Administratorrechten und installi
 ohne Adminrechte bleibt es beim Hinweis. Bei zentraler Verteilung (z. B. Gruppenrichtlinie) dort ebenfalls die neue
 Version hinterlegen, sonst versucht die Richtlinie beim Start erneut die alte zu installieren. Mit `UPDATECHECK=0` fragt sie
 gar nicht bei GitHub nach (Registrierungswert `UpdateCheck` = 0 unter `HKLM` bzw. `HKCU\Software\LSM Display Resizer`);
-die Einstellung ist dann in der App gesperrt.
+die Einstellung ist dann in der App gesperrt. Benutzer ohne Administratorrechte bekommen bei einer Installation für alle
+Benutzer keinen automatischen Update-Hinweis (sie könnten ihn nicht ausführen).
+
+Bei Upgrades gilt:
+- `UPDATECHECK` und `AUTOSTART` werden **nicht** von der vorherigen Installation übernommen. Bei jeder neuen Version dieselben
+  Werte bzw. dieselbe Transformation (MST) angeben – sonst gelten wieder die Standardwerte (beide an).
+- Die **älteren MSI-Dateien auf der Freigabe liegen lassen**, bis alle Rechner aktualisiert sind. Windows braucht die alte
+  Datei, um die alte Version zu entfernen; fehlt sie, bricht das Update mit Fehler 1603/1714 ab. Seit 1.0.19 übernimmt ein
+  Upgrade außerdem nicht mehr den Zustand einer nur angekündigten (advertised) alten Version.
 
 ### Portable EXE
 

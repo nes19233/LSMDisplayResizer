@@ -77,6 +77,17 @@ internal sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(800, 680);
         MinimumSize = new Size(600, 480);
+        // Bei hoher Skalierung (z. B. 175 % auf einem kleinen Laptop) ist das Fenster sonst höher als der Bildschirm und
+        // OK/Abbrechen liegen außerhalb – auf den Arbeitsbereich begrenzen (der Inhalt lässt sich scrollen).
+        Load += (_, _) =>
+        {
+            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            if (Width > work.Width || Height > work.Height)
+            {
+                Size = new Size(Math.Min(Width, work.Width), Math.Min(Height, work.Height));
+                Location = new Point(work.Left + (work.Width - Width) / 2, work.Top + (work.Height - Height) / 2);
+            }
+        };
         Padding = new Padding(10);
 
         var tabs = new TabControl { Dock = DockStyle.Fill };
@@ -515,7 +526,7 @@ internal sealed class SettingsForm : Form
         ShowHotkey();
     }
 
-    private void ShowHotkey() => _txtHotkey.Text = HotkeyManager.IsValid(_hotkey) ? HotkeyManager.Format(_hotkey) : "(keins)";
+    private void ShowHotkey() => _txtHotkey.Text = HotkeyManager.IsValid(_hotkey) ? HotkeyManager.Format(_hotkey) : L.T("(keins)");
 
     private void PickSeparatorColor()
     {

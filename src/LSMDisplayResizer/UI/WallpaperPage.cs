@@ -271,8 +271,15 @@ internal sealed class WallpaperPage : UserControl
         string text = Convert.ToString(e.FormattedValue, CultureInfo.CurrentCulture) ?? string.Empty;
         bool ok = double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out double v) && double.IsFinite(v) &&
                   (col == Col.Offset ? v is >= -2000 and <= 2000 : v is >= 50 and <= 5000);
-        _grid.Rows[e.RowIndex].ErrorText = ok ? string.Empty
-            : col == Col.Offset ? "Versatz zwischen -2000 und 2000 mm" : "Wert zwischen 50 und 5000 mm";
+        // Zeilenköpfe sind ausgeblendet – die Meldung sonst unsichtbar: in der Zelle und in der Statuszeile anzeigen.
+        string error = ok ? string.Empty
+            : L.T(col == Col.Offset ? "Versatz zwischen -2000 und 2000 mm" : "Wert zwischen 50 und 5000 mm");
+        _grid.Rows[e.RowIndex].Cells[e.ColumnIndex].ErrorText = error;
+        if (!ok)
+        {
+            _lblStatus.Text = error;
+            _lblStatus.ForeColor = Color.DarkGoldenrod;
+        }
         e.Cancel = !ok;
     }
 
@@ -280,6 +287,7 @@ internal sealed class WallpaperPage : UserControl
     {
         var row = _grid.Rows[e.RowIndex];
         row.ErrorText = string.Empty;
+        if (e.ColumnIndex >= 0) row.Cells[e.ColumnIndex].ErrorText = string.Empty;
         // Eingabe als Zahl ablegen (nicht als Text), damit das Format greift.
         if (double.TryParse(Convert.ToString(row.Cells[e.ColumnIndex].Value, CultureInfo.CurrentCulture),
                 NumberStyles.Float, CultureInfo.CurrentCulture, out double v))

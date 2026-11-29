@@ -23,8 +23,11 @@
 
     <SummaryInformation Description="!(loc.PackageDescription)" />
 
-    <!-- Gleiche Version ersetzt sich ebenfalls (z. B. neu gebautes MSI), statt doppelt installiert zu werden. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes"
+    <!-- Gleiche Version ersetzt sich ebenfalls (z. B. neu gebautes MSI), statt doppelt installiert zu werden.
+         MigrateFeatures="no": Der Feature-Zustand der alten Version wird nicht übernommen. Sonst erbt ein Upgrade einer
+         per Gruppenrichtlinie nur angekündigten (advertised) Version diesen Zustand – die neue Version ist dann registriert,
+         aber ohne Dateien installiert. Mit nur einem Pflicht-Feature hat die Übernahme keinen Nutzen. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" MigrateFeatures="no"
                   DowngradeErrorMessage="!(loc.DowngradeError)" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 

@@ -40,8 +40,12 @@ internal sealed record MonitorDescriptor(
     public MonitorDescriptor Whole => Parent ?? this;
 
     /// <summary>Nur Ersatzanzeigen aktiv (siehe <see cref="IsPlaceholder"/>) – kein echter Monitor angeschlossen.</summary>
+    /// <remarks>
+    /// Nicht in einer Remotedesktop-Sitzung: Deren Anzeigen haben ebenfalls kein Monitorgerät – sie als Ersatzanzeige zu
+    /// werten, würde die Fensterverwaltung bis zur nächsten Anzeigeänderung einfrieren.
+    /// </remarks>
     public static bool OnlyPlaceholders(IReadOnlyCollection<MonitorDescriptor> monitors) =>
-        monitors.Count > 0 && monitors.All(m => m.IsPlaceholder);
+        monitors.Count > 0 && monitors.All(m => m.IsPlaceholder) && !System.Windows.Forms.SystemInformation.TerminalServerSession;
 
     /// <summary>Stabile Kennung, ersatzweise die Geräte-ID.</summary>
     public string Key => string.IsNullOrEmpty(StableKey) ? DeviceId : StableKey;

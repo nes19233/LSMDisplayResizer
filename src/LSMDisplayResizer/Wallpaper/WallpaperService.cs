@@ -35,6 +35,7 @@ internal sealed class WallpaperService : IDisposable
     private bool _busy;
     private bool _disposed;
     private bool _missingImageLogged;
+    private bool _userChangedLogged;
 
     public WallpaperService(MonitorManager monitors, Func<AppSettings> getSettings)
     {
@@ -99,7 +100,20 @@ internal sealed class WallpaperService : IDisposable
 
             var inputs = BuildInputs(monitors, ws);
             string signature = BuildSignature(inputs, ws);
-            if (signature == ReadSignature()) return;
+            string previous = ReadSignature();
+            if (signature == previous) return;
+
+            // Schon einmal gesetzt, inzwischen aber in Windows ein anderes Bild (oder Volltonfarbe, Diashow …) gewählt: nicht
+            // überschreiben. Wieder aktiv, sobald das Bild in den Einstellungen erneut übernommen wird.
+            if (previous.Length > 0 && WallpaperSetter.UserChangedWallpaper())
+            {
+                if (!_userChangedLogged)
+                    Log.Info("Hintergrund wurde in Windows geändert – das Gesamtbild wird nicht automatisch neu gesetzt " +
+                             "(in den Einstellungen unter „Hintergrundbild“ erneut übernehmen)");
+                _userChangedLogged = true;
+                return;
+            }
+            _userChangedLogged = false;
 
             Log.Info("Monitoranordnung oder Einstellungen geändert – Hintergrundbild wird neu erstellt");
             await ApplyAsync(ws, inputs, signature);

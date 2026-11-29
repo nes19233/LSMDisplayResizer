@@ -31,7 +31,7 @@ public class DividerTests
     [Fact]
     public void Parts_FractionalSplit()
     {
-        var wide = new MonitorDescriptor(IntPtr.Zero, @"\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
             StableKey: "S:X");
         Assert.Equal(2064, MonitorSplit.Parts(wide, 60.0)[0].WorkArea.Width);
         // Teilung je Monitor.
@@ -42,7 +42,7 @@ public class DividerTests
     [Fact]
     public void AreaFor_KeepsRelationOfRememberedSize()
     {
-        var wide = new MonitorDescriptor(IntPtr.Zero, @"\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
             StableKey: "S:X");
         // Outlook: freie Größe auf dem rechten Bereich gemerkt, rechts herausgezogen → rechter Bereich,
         // nicht der ganze Monitor (sonst 1493 → 2986).
@@ -57,7 +57,7 @@ public class DividerTests
     [Fact]
     public void IsSameScreen_AnySplitOfTheSameMonitor()
     {
-        var wide = new MonitorDescriptor(IntPtr.Zero, @"\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
+        var wide = new MonitorDescriptor(IntPtr.Zero, @"\\.\DISPLAY1", "x", "DEL4300", "DELL", new Rectangle(0, 0, 3440, 1440), Work, true,
             StableKey: "S:X");
         var left60 = MonitorSplit.Parts(wide, 60.0)[0];
         // Vor der Teiler-Änderung bei 50 % gemerkt (1720 breit), jetzt 60 % → dieselben Pixel, nichts umrechnen.

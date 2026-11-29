@@ -174,7 +174,7 @@ internal static class UpdatePrompt
                 markExit();
                 progressPage.BoundDialog?.Close();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
                 Log.Info("Update abgebrochen");
             }

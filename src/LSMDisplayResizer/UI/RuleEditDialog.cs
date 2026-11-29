@@ -203,7 +203,7 @@ internal sealed class RuleEditDialog : Form
 
         var rule = new FixedRule { Width = (double)_numWidth.Value, Height = (double)_numHeight.Value, Unit = _currentUnit };
         var size = SizeCalculator.RuleSize(rule, wa);
-        string clampNote = size.Width > wa.Width || size.Height > wa.Height ? " – wird auf den Arbeitsbereich begrenzt" : string.Empty;
+        string clampNote = size.Width > wa.Width || size.Height > wa.Height ? L.T(" – wird auf den Arbeitsbereich begrenzt") : string.Empty;
         _lblPreview.Text = L.F("Ergibt {0} × {1} px (Arbeitsbereich {2} × {3}){4}", size.Width, size.Height, wa.Width, wa.Height, clampNote);
     }
 

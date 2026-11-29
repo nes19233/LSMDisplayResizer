@@ -48,6 +48,7 @@ internal static class English
         ["Gilt für die Maximieren-Schaltfläche und den Doppelklick auf die Titelleiste. Noch einmal maximieren oder dabei die Umschalttaste halten ergibt den ganzen Monitor. Windows selbst kennt die Bereiche nicht: Das Fenster wird kurz ganz maximiert und dann eingepasst."] =
             "Applies to the maximize button and double-clicking the title bar. Maximizing again, or holding Shift while maximizing, fills the whole monitor. Windows itself doesn't know the areas: the window is briefly maximized fully and then fitted.",
         [", linker Bereich"] = ", left area",
+        ["Keine Monitore oder kein gültiges Bild."] = "No monitors or no valid image.",
         [", rechter Bereich"] = ", right area",
         ["Nach An-/Abdocken und Monitorwechseln Fenster anpassen, höchstens warten:"] = "Adjust windows after docking/undocking and monitor changes, wait at most:",
         ["Sekunden"] = "seconds",
