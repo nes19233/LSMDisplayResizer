@@ -2,6 +2,8 @@ using LSMDisplayResizer.Localization;
 using LSMDisplayResizer.Monitors;
 using LSMDisplayResizer.Tracking;
 
+using LSMDisplayResizer.UI.Fluent;
+
 namespace LSMDisplayResizer.UI;
 
 /// <summary>Auswahl eines offenen Fensters für "Aktuelles Fenster übernehmen".</summary>
@@ -19,6 +21,7 @@ internal sealed class WindowPickerDialog : Form
         _monitors = monitors;
 
         SuspendLayout();
+        Theme.Refresh();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
         Text = "Fenster auswählen";
@@ -46,7 +49,7 @@ internal sealed class WindowPickerDialog : Form
         _list.DoubleClick += (_, _) => Accept();
         Ui.AddRow(table, _list, sizeType: SizeType.Percent, height: 100);
 
-        _ok = Ui.Button("Übernehmen", (_, _) => Accept());
+        _ok = Ui.Button("Übernehmen", (_, _) => Accept(), accent: true);
         _ok.Enabled = false;
         var cancel = Ui.Button("Abbrechen", (_, _) => { DialogResult = DialogResult.Cancel; Close(); });
         var refresh = Ui.Button("Aktualisieren", (_, _) => Fill());
@@ -65,6 +68,7 @@ internal sealed class WindowPickerDialog : Form
         Controls.Add(table);
         ResumeLayout(true);
         L.Translate(this);
+        Theme.ApplyForm(this);
 
         Load += (_, _) =>
         {

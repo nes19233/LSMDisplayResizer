@@ -1,6 +1,8 @@
 using LSMDisplayResizer.Localization;
 using LSMDisplayResizer.Monitors;
 
+using LSMDisplayResizer.UI.Fluent;
+
 namespace LSMDisplayResizer.UI;
 
 /// <summary>
@@ -17,6 +19,7 @@ internal sealed class MonitorDecisionDialog : Form
     public MonitorDecisionDialog(IReadOnlyList<MonitorDescriptor> monitors, double defaultPercent)
     {
         SuspendLayout();
+        Theme.Refresh();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
         Text = L.F("{0} – Neuer Monitor", AppInfo.Name);
@@ -84,10 +87,8 @@ internal sealed class MonitorDecisionDialog : Form
 
         // Das Fenster wird nicht modal gezeigt (Show) – dort schließt ein Button mit DialogResult das Fenster nicht von
         // selbst, also ausdrücklich schließen.
-        var ok = new Button { Text = "Übernehmen", AutoSize = true };
-        ok.Click += (_, _) => { DialogResult = DialogResult.OK; Close(); };
-        var later = new Button { Text = "Später entscheiden", AutoSize = true };
-        later.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+        var ok = Ui.Button("Übernehmen", (_, _) => { DialogResult = DialogResult.OK; Close(); }, accent: true);
+        var later = Ui.Button("Später entscheiden", (_, _) => { DialogResult = DialogResult.Cancel; Close(); });
         Ui.AddRow(table, Ui.ButtonRow(ok, later));
         AcceptButton = ok;
         CancelButton = later;
@@ -100,6 +101,7 @@ internal sealed class MonitorDecisionDialog : Form
         };
 
         L.Translate(this);
+        Theme.ApplyForm(this);
         ResumeLayout(true);
     }
 }

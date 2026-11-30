@@ -1,3 +1,5 @@
+using LSMDisplayResizer.UI.Fluent;
+
 namespace LSMDisplayResizer.UI;
 
 /// <summary>Kleine Helfer, damit die per Code gebauten Formulare einheitlich aussehen.</summary>
@@ -17,53 +19,76 @@ internal static class Ui
     }
 
     /// <summary>Beschriftung; umbricht in einer TableLayoutPanel-Spalte mit Prozentbreite automatisch.</summary>
-    public static Label Text(string text, bool hint = false, int indent = 0) => new()
+    public static Label Text(string text, bool hint = false, int indent = 0)
     {
-        Text = text,
-        AutoSize = true,
-        Anchor = AnchorStyles.Left | AnchorStyles.Right,
-        Margin = new Padding(3 + indent, hint ? 0 : 4, 3, 4),
-        ForeColor = hint ? SystemColors.GrayText : SystemColors.ControlText,
-    };
-
-    public static Label Heading(string text)
-    {
-        var label = Text(text);
-        label.Font = new Font(label.Font, FontStyle.Bold);
-        label.Margin = new Padding(3, 12, 3, 2);
+        var label = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            Margin = new Padding(3 + indent, hint ? 0 : 4, 3, 4),
+        };
+        if (hint) label.ForeColor = Theme.Current.TextSecondary; // sonst Schriftfarbe des Fensters
         return label;
     }
 
-    public static CheckBox Check(string text, int indent = 0) => new()
+    /// <summary>Zwischenüberschrift (halbfett wie in den Windows-Einstellungen).</summary>
+    public static Label Heading(string text)
+    {
+        var label = Text(text);
+        label.Font = new Font(Theme.SemiboldFont, 10F);
+        label.Margin = new Padding(2, 18, 3, 6);
+        return label;
+    }
+
+    /// <summary>Seitentitel oben im Inhaltsbereich.</summary>
+    public static Label PageTitle(string text) => new()
     {
         Text = text,
         AutoSize = true,
+        Font = new Font(Theme.DisplayFont, 20F),
+        Margin = new Padding(0, 0, 0, 12),
+    };
+
+    public static CheckBox Check(string text, int indent = 0) => new FluentCheckBox
+    {
+        Text = text,
         Margin = new Padding(3 + indent, 4, 3, 2),
     };
 
-    public static RadioButton Radio(string text) => new()
+    /// <summary>Kippschalter für Einstellungskarten.</summary>
+    public static CheckBox Toggle() => new ToggleSwitch();
+
+    public static RadioButton Radio(string text) => new FluentRadioButton
     {
         Text = text,
-        AutoSize = true,
         Margin = new Padding(3, 4, 3, 0),
     };
 
-    public static Button Button(string text, EventHandler onClick)
+    public static Button Button(string text, EventHandler onClick, bool accent = false)
     {
-        var b = new Button
+        var b = new FluentButton
         {
             Text = text,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(10, 2, 10, 2),
+            Padding = new Padding(8, 0, 8, 0),
             Margin = new Padding(3),
-            UseVisualStyleBackColor = true,
+            Accent = accent,
         };
         b.Click += onClick;
         return b;
     }
 
-    /// <summary>Buttons rechtsbündig in einer Zeile (erste Angabe steht ganz rechts).</summary>
+    /// <summary>Kleine Beschriftung neben einem Eingabefeld (z. B. „%“, „Sekunden“).</summary>
+    public static Label Unit(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Anchor = AnchorStyles.Left,
+        Margin = new Padding(0, 3, 6, 3),
+    };
+
     public static FlowLayoutPanel ButtonRow(params Control[] buttons)
     {
         var flow = new FlowLayoutPanel

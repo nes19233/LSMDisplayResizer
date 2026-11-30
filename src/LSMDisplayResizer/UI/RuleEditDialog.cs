@@ -3,6 +3,8 @@ using LSMDisplayResizer.Monitors;
 using LSMDisplayResizer.Resizing;
 using LSMDisplayResizer.Settings;
 
+using LSMDisplayResizer.UI.Fluent;
+
 namespace LSMDisplayResizer.UI;
 
 /// <summary>Dialog zum Anlegen/Bearbeiten einer festen Regel.</summary>
@@ -24,6 +26,7 @@ internal sealed class RuleEditDialog : Form
     public RuleEditDialog(FixedRule rule, IReadOnlyList<MonitorDescriptor> monitors, string title)
     {
         SuspendLayout();
+        Theme.Refresh();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
         Text = title;
@@ -79,7 +82,7 @@ internal sealed class RuleEditDialog : Form
         Ui.AddRow(table, new Label(), 1);
         table.Controls.Add(_lblPreview, 1, table.RowCount - 1);
 
-        var ok = Ui.Button("OK", OnOk);
+        var ok = Ui.Button("OK", OnOk, accent: true);
         var cancel = Ui.Button("Abbrechen", (_, _) => { DialogResult = DialogResult.Cancel; Close(); });
         var buttons = Ui.ButtonRow(cancel, ok);
         buttons.Margin = new Padding(0, 12, 0, 0);
@@ -97,6 +100,7 @@ internal sealed class RuleEditDialog : Form
 
         ResumeLayout(true);
         L.Translate(this);
+        Theme.ApplyForm(this);
     }
 
     /// <summary>Die bearbeitete Regel (nur nach DialogResult.OK sinnvoll).</summary>

@@ -320,5 +320,43 @@ internal static class English
         ["Für {0} ist keine Prüfsumme hinterlegt."] = "No checksum is listed for {0}.",
         ["Die heruntergeladene Datei ist beschädigt oder wurde verändert (Prüfsumme stimmt nicht). Sie wurde verworfen."] =
             "The downloaded file is damaged or was modified (checksum mismatch). It was discarded.",
+
+        // --- Einstellungen im Windows-11-Stil ---
+        ["Ein"] = "On",
+        ["Aus"] = "Off",
+        ["Mehr erfahren"] = "Learn more",
+        ["Einstellung suchen"] = "Find a setting",
+        ["Breite Monitore"] = "Wide monitors",
+        ["Größe umrechnen"] = "Size conversion",
+        ["„Prozentual“ überträgt Größe und Position relativ zum Arbeitsbereich, „Feste Regeln“ nutzt die Zielgröße je Programm und Monitor."] =
+            "“Percentage” transfers size and position relative to the work area, “Fixed rules” uses the target size per program and monitor.",
+        ["Prozentual: Größe und Position relativ zum Arbeitsbereich (ohne Taskleiste) übertragen – z. B. 60 % Breite auf Monitor A → 60 % Breite auf Monitor B."] =
+            "Percentage: transfer size and position relative to the work area (without taskbar) – e.g. 60 % width on monitor A → 60 % width on monitor B.",
+        ["Die Breite behält ihren Anteil an der Bildschirmbreite, die Höhe folgt der Form des Fensters. Reicht die Höhe des Bildschirms nicht, wird nur die Höhe gekürzt – beim nächsten Wechsel bekommt das Fenster seine ursprüngliche Form zurück. „Höhe mitskalieren“ gilt nur, wenn das ausgeschaltet ist."] =
+            "The width keeps its share of the screen width, the height follows the window's shape. If the screen is not tall enough, only the height is reduced – on the next change the window gets its original shape back. “Scale height” only applies when this is turned off.",
+        ["Höhe mitskalieren"] = "Scale height",
+        ["Beim erneuten Andocken kommt jedes Fenster auf den Monitor zurück, auf dem es in dieser Konstellation zuletzt war."] =
+            "When docking again, every window returns to the monitor it was last on in this configuration.",
+        ["Nach An-/Abdocken und Monitorwechseln Fenster anpassen"] = "Adjust windows after docking/undocking and monitor changes",
+        ["Wartet, bis Windows die Fenster umgeräumt hat – höchstens so lange."] = "Waits until Windows has rearranged the windows – at most this long.",
+        ["Gemerkte Fensteranordnung zurücksetzen"] = "Reset remembered window layout",
+        ["Zurücksetzen …"] = "Reset …",
+        ["Breite Monitore (ab 2:1) in zwei Bereiche teilen"] = "Split wide monitors (2:1 and wider) into two areas",
+        ["Ein geteilter Monitor wird wie zwei Bildschirme behandelt. Gilt für Monitore ohne eigene Wahl."] =
+            "A split monitor is treated like two screens. Applies to monitors without their own choice.",
+        ["Linker Bereich"] = "Left area",
+        ["Noch einmal maximieren oder dabei die Umschalttaste halten ergibt den ganzen Monitor."] =
+            "Maximizing again or holding Shift while doing so uses the whole monitor.",
+        ["Fragt beim ersten Anschließen, ob er als ein Bildschirm oder als zwei Bereiche behandelt werden soll."] =
+            "Asks on first connection whether it should be treated as one screen or as two areas.",
+        ["Zuletzt angeschlossene Monitore"] = "Recently connected monitors",
+        ["Farbe"] = "Color",
+        ["Stärke"] = "Thickness",
+        ["Deckkraft"] = "Opacity",
+        ["Tastenkürzel für das aktive Fenster"] = "Keyboard shortcut for the active window",
+        ["Programm hinzufügen"] = "Add program",
+        ["Sprache"] = "Language",
+        ["Von der Installation für alle Benutzer eingerichtet."] = "Set up by the installation for all users.",
+        ["Aktuelles Fenster übernehmen"] = "Use current window",
     };
 }

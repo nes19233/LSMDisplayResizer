@@ -1,6 +1,7 @@
 using LSMDisplayResizer.Localization;
 using LSMDisplayResizer.Monitors;
 using LSMDisplayResizer.Settings;
+using LSMDisplayResizer.UI.Fluent;
 using LSMDisplayResizer.Wallpaper;
 
 namespace LSMDisplayResizer.UI;
@@ -14,8 +15,13 @@ internal sealed class SettingsForm : Form
 
     // Allgemein
     private readonly CheckBox _chkEnabled;
-    private readonly RadioButton _radPercent;
-    private readonly RadioButton _radRules;
+    private readonly ComboBox _cmbMode;
+    private readonly SettingRow _aspectRow;
+    private readonly SettingRow _heightRow;
+    private readonly SettingRow _fallbackRow;
+    private readonly SettingRow _splitRow;
+    private readonly List<SettingRow> _separatorRows = [];
+    private readonly SettingsCard _autostartCard;
     private readonly NumericUpDown _numHeightScaling;
     private readonly CheckBox _chkFallback;
     private readonly CheckBox _chkKeepAspect;
@@ -59,6 +65,13 @@ internal sealed class SettingsForm : Form
     private readonly WallpaperPage _wallpaperPage;
     private readonly WallpaperService _wallpaper;
 
+    // Navigation
+    private readonly List<(NavItem Item, string Title, Control Page)> _pages = [];
+    private readonly List<(SettingsCard Card, Control Page)> _cards = [];
+    private readonly SearchBox _search;
+    private readonly Label _pageTitle;
+    private readonly Panel _pageHost;
+
     private Keys _hotkey;
 
     public SettingsForm(AppSettings settings, MonitorManager monitors, WallpaperService wallpaper,
@@ -75,6 +88,9 @@ internal sealed class SettingsForm : Form
         _apply = apply;
         _hotkey = settings.Hotkey;
 
+        Theme.Refresh();
+        var palette = Theme.Current;
+
         SuspendLayout();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -82,8 +98,8 @@ internal sealed class SettingsForm : Form
         Tag = L.NoTranslate; // Titel ist schon übersetzt
         Icon = AppIcons.LoadForm();
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(800, 680);
-        MinimumSize = new Size(600, 480);
+        Size = new Size(1040, 760);
+        MinimumSize = new Size(720, 520);
         // Bei hoher Skalierung (z. B. 175 % auf einem kleinen Laptop) ist das Fenster sonst höher als der Bildschirm und
         // OK/Abbrechen liegen außerhalb – auf den Arbeitsbereich begrenzen (der Inhalt lässt sich scrollen).
         Load += (_, _) =>
@@ -95,296 +111,201 @@ internal sealed class SettingsForm : Form
                 Location = new Point(work.Left + (work.Width - Width) / 2, work.Top + (work.Height - Height) / 2);
             }
         };
-        Padding = new Padding(10);
-
-        var tabs = new TabControl { Dock = DockStyle.Fill };
 
         // ---------------- Allgemein ----------------
-        var general = Ui.Table(1);
-        general.AutoScroll = true;
-        general.Padding = new Padding(8);
-        general.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var general = NewPage();
 
-        _chkEnabled = Ui.Check("Automatische Anpassung aktiv");
-        _chkEnabled.Font = new Font(_chkEnabled.Font, FontStyle.Bold);
-        Ui.AddRow(general, _chkEnabled);
-        Ui.AddRow(general, Ui.Text("Wird ein Fenster auf einen anderen Monitor verschoben, passt die App seine Größe an. " +
-                                   "Maximierte, minimierte und Vollbild-Fenster bleiben unverändert.", hint: true, indent: 20));
+        _chkEnabled = Ui.Toggle();
+        var enabledCard = Card(general, Theme.Icons.Resize, "Automatische Anpassung aktiv",
+            "Wird ein Fenster auf einen anderen Monitor verschoben, passt die App seine Größe an. " +
+            "Maximierte, minimierte und Vollbild-Fenster bleiben unverändert.", _chkEnabled);
+        enabledCard.Title.Font = new Font(Theme.SemiboldFont, 10F);
 
-        Ui.AddRow(general, Ui.Heading("Modus"));
-        _radPercent = Ui.Radio("Prozentual");
-        Ui.AddRow(general, _radPercent);
-        Ui.AddRow(general, Ui.Text("Größe und Position relativ zum Arbeitsbereich (ohne Taskleiste) übertragen – " +
-                                   "z. B. 60 % Breite auf Monitor A → 60 % Breite auf Monitor B.", hint: true, indent: 20));
-        var heightRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(20, 0, 0, 0) };
-        heightRow.Controls.Add(new Label { Text = "Höhe mitskalieren:", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
-        _numHeightScaling = new NumericUpDown { Width = 60, Minimum = 0, Maximum = 100, TextAlign = HorizontalAlignment.Right, Margin = new Padding(3) };
-        heightRow.Controls.Add(_numHeightScaling);
-        heightRow.Controls.Add(new Label { Text = "%", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
-        Ui.AddRow(general, heightRow);
-        Ui.AddRow(general, Ui.Text("100 % = Höhe wächst/schrumpft voll mit dem Arbeitsbereich, 0 % = sichtbare Höhe bleibt gleich. " +
-                                   "Standard 67 %: Die Höhe passt sich etwa zu zwei Dritteln an. Unterschiedliche Skalierung (z. B. Laptop 200 %, " +
-                                   "Monitor 100 %) wird berücksichtigt.",
-            hint: true, indent: 20));
-        _chkKeepAspect = Ui.Check("Seitenverhältnis der Fenster beibehalten", indent: 20);
-        Ui.AddRow(general, _chkKeepAspect);
-        Ui.AddRow(general, Ui.Text("Die Breite behält ihren Anteil an der Bildschirmbreite, die Höhe folgt der Form des Fensters. " +
-                                   "Reicht die Höhe des Bildschirms nicht, wird nur die Höhe gekürzt – beim nächsten Wechsel bekommt " +
-                                   "das Fenster seine ursprüngliche Form zurück. „Höhe mitskalieren“ gilt nur ohne Häkchen.",
-            hint: true, indent: 40));
-        _radRules = Ui.Radio("Feste Regeln");
-        Ui.AddRow(general, _radRules);
-        Ui.AddRow(general, Ui.Text("Zielgröße pro Programm und Monitor, siehe Registerkarte „Feste Regeln“.", hint: true, indent: 20));
-        _chkFallback = Ui.Check("Fenster ohne passende Regel prozentual anpassen", indent: 20);
-        Ui.AddRow(general, _chkFallback);
+        Ui.AddRow(general, Ui.Heading("Größe umrechnen"));
+        _cmbMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190 };
+        _cmbMode.Items.AddRange(["Prozentual", "Feste Regeln"]);
+        var modeCard = Card(general, Theme.Icons.Mode, "Modus",
+            "„Prozentual“ überträgt Größe und Position relativ zum Arbeitsbereich, „Feste Regeln“ nutzt die Zielgröße je Programm und Monitor.",
+            _cmbMode);
+        modeCard.SetDetails("Prozentual: Größe und Position relativ zum Arbeitsbereich (ohne Taskleiste) übertragen – " +
+                            "z. B. 60 % Breite auf Monitor A → 60 % Breite auf Monitor B.");
+        _chkKeepAspect = Ui.Toggle();
+        _aspectRow = modeCard.AddRow("Seitenverhältnis der Fenster beibehalten",
+            "Die Breite behält ihren Anteil an der Bildschirmbreite, die Höhe folgt der Form des Fensters. " +
+            "Reicht die Höhe des Bildschirms nicht, wird nur die Höhe gekürzt – beim nächsten Wechsel bekommt " +
+            "das Fenster seine ursprüngliche Form zurück. „Höhe mitskalieren“ gilt nur, wenn das ausgeschaltet ist.", _chkKeepAspect);
+        _numHeightScaling = Number(0, 100);
+        _heightRow = modeCard.AddRow("Höhe mitskalieren",
+            "100 % = Höhe wächst/schrumpft voll mit dem Arbeitsbereich, 0 % = sichtbare Höhe bleibt gleich. " +
+            "Standard 67 %: Die Höhe passt sich etwa zu zwei Dritteln an. Unterschiedliche Skalierung (z. B. Laptop 200 %, " +
+            "Monitor 100 %) wird berücksichtigt.", _numHeightScaling, Ui.Unit("%"));
+        _chkFallback = Ui.Toggle();
+        _fallbackRow = modeCard.AddRow("Fenster ohne passende Regel prozentual anpassen", null, _chkFallback);
 
         Ui.AddRow(general, Ui.Heading("Verhalten"));
-        _chkKeepDrop = Ui.Check("Beim Ziehen mit der Maus die Ablageposition beibehalten");
-        Ui.AddRow(general, _chkKeepDrop);
-        Ui.AddRow(general, Ui.Text("Nur die Größe ändert sich, die linke obere Ecke bleibt, wo das Fenster losgelassen wurde. " +
-                                   "Bei Win+Umschalt+Pfeil wird die Position immer relativ übertragen.", hint: true, indent: 20));
+        _chkKeepDrop = Ui.Toggle();
+        Card(general, Theme.Icons.Drag, "Beim Ziehen mit der Maus die Ablageposition beibehalten",
+            "Nur die Größe ändert sich, die linke obere Ecke bleibt, wo das Fenster losgelassen wurde. " +
+            "Bei Win+Umschalt+Pfeil wird die Position immer relativ übertragen.", _chkKeepDrop);
 
-        _chkFullHeight = Ui.Check("Fenster mit voller Bildschirmhöhe wie angedockte behandeln");
-        Ui.AddRow(general, _chkFullHeight);
-        Ui.AddRow(general, Ui.Text("Windows zieht angedockte Fenster (z. B. linke Bildschirmhälfte) oft nur auf volle Höhe, statt sie zu " +
-                                   "maximieren. Solche Fenster werden dann wie maximierte behandelt: Ihre Größe wird nicht gemerkt, es gilt " +
-                                   "weiter die letzte normale Größe.", hint: true, indent: 20));
+        _chkFullHeight = Ui.Toggle();
+        Card(general, Theme.Icons.FullHeight, "Fenster mit voller Bildschirmhöhe wie angedockte behandeln",
+            "Windows zieht angedockte Fenster (z. B. linke Bildschirmhälfte) oft nur auf volle Höhe, statt sie zu " +
+            "maximieren. Solche Fenster werden dann wie maximierte behandelt: Ihre Größe wird nicht gemerkt, es gilt " +
+            "weiter die letzte normale Größe.", _chkFullHeight);
 
-        _chkRestoreLayout = Ui.Check("Monitor jedes Fensters pro Monitorkonstellation merken");
-        Ui.AddRow(general, _chkRestoreLayout);
-        Ui.AddRow(general, Ui.Text("Wechselt man z. B. vom Laptop allein wieder auf Laptop + zwei Monitore, kommt jedes Fenster auf den " +
-                                   "Monitor zurück, auf dem es in dieser Konstellation zuletzt war. Die Größe wird dabei wie bei jedem " +
-                                   "Monitorwechsel vom letzten nicht-maximierten Zustand aus umgerechnet, maximierte bleiben maximiert. Monitore werden an ihrer Seriennummer erkannt. Gilt für Fenster, die zwischendurch " +
-                                   "geöffnet bleiben.", hint: true, indent: 20));
-        var btnReset = new Button { Text = "Gemerkte Fensteranordnung zurücksetzen …", AutoSize = true, Margin = new Padding(23, 3, 3, 3) };
-        btnReset.Click += (_, _) => _resetMemory(this);
-        Ui.AddRow(general, btnReset);
-        Ui.AddRow(general, Ui.Text("Löscht alles Gemerkte (Größen, Monitore, Anordnungen je Konstellation) und merkt sich die aktuelle " +
-                                   "Anordnung der offenen Fenster neu – z. B. wenn sich falsche Größen festgesetzt haben.",
-            hint: true, indent: 20));
+        _chkRestoreLayout = Ui.Toggle();
+        var layoutCard = Card(general, Theme.Icons.Layout, "Monitor jedes Fensters pro Monitorkonstellation merken",
+            "Beim erneuten Andocken kommt jedes Fenster auf den Monitor zurück, auf dem es in dieser Konstellation zuletzt war.",
+            _chkRestoreLayout);
+        layoutCard.SetDetails("Wechselt man z. B. vom Laptop allein wieder auf Laptop + zwei Monitore, kommt jedes Fenster auf den " +
+                              "Monitor zurück, auf dem es in dieser Konstellation zuletzt war. Die Größe wird dabei wie bei jedem " +
+                              "Monitorwechsel vom letzten nicht-maximierten Zustand aus umgerechnet, maximierte bleiben maximiert. Monitore werden an ihrer Seriennummer erkannt. Gilt für Fenster, die zwischendurch " +
+                              "geöffnet bleiben.");
 
-        var dockRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        _chkAfterDisplayChange = Ui.Check("Nach An-/Abdocken und Monitorwechseln Fenster anpassen, höchstens warten:");
-        _chkAfterDisplayChange.Margin = new Padding(3, 6, 6, 3);
-        _numDisplayDelay = new NumericUpDown { Width = 60, Minimum = 2, Maximum = 60, TextAlign = HorizontalAlignment.Right, Margin = new Padding(3, 3, 3, 3) };
-        dockRow.Controls.Add(_chkAfterDisplayChange);
-        dockRow.Controls.Add(_numDisplayDelay);
-        dockRow.Controls.Add(new Label { Text = "Sekunden", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
-        Ui.AddRow(general, dockRow);
-        Ui.AddRow(general, Ui.Text("Wird z. B. der Laptop von der Dockingstation abgezogen, räumt Windows die Fenster auf die verbliebenen " +
-                                   "Monitore um. Sobald ein Fenster nicht mehr bewegt wird, passt die App es ausgehend von seinem Zustand " +
-                                   "vorher an, sodass Position und Größenverhältnis wieder stimmen – meist nach 2–3 Sekunden. Die Höchstdauer " +
-                                   "greift nur, wenn Windows nicht zur Ruhe kommt.",
-            hint: true, indent: 20));
+        _chkAfterDisplayChange = Ui.Toggle();
+        _numDisplayDelay = Number(2, 60);
+        var dockCard = Card(general, Theme.Icons.Dock, "Nach An-/Abdocken und Monitorwechseln Fenster anpassen",
+            "Wartet, bis Windows die Fenster umgeräumt hat – höchstens so lange.",
+            _numDisplayDelay, Ui.Unit("Sekunden"), _chkAfterDisplayChange);
+        dockCard.SetDetails("Wird z. B. der Laptop von der Dockingstation abgezogen, räumt Windows die Fenster auf die verbliebenen " +
+                            "Monitore um. Sobald ein Fenster nicht mehr bewegt wird, passt die App es ausgehend von seinem Zustand " +
+                            "vorher an, sodass Position und Größenverhältnis wieder stimmen – meist nach 2–3 Sekunden. Die Höchstdauer " +
+                            "greift nur, wenn Windows nicht zur Ruhe kommt.");
 
-        Ui.AddRow(general, Ui.Heading("Breite Monitore und angedockte Fenster"));
-        Ui.AddRow(general, Ui.Text("Angedockte Fenster (Windows-Andocken, z. B. Win+Pfeil links oder das Andock-Layout an der " +
-                                   "Maximieren-Schaltfläche) merkt sich die App immer – samt Bereich und auch über das Minimieren " +
-                                   "hinweg – und setzt sie nach einem Monitorwechsel wieder an diese Stelle. Zieht man ein angedocktes " +
-                                   "Fenster heraus, bekommt es die passende Größe für den Monitor, auf dem es landet.", hint: true));
-        var splitRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        _chkSplit = Ui.Check("Breite Monitore (ab 2:1) ohne eigene Wahl in zwei Bereiche teilen, linker Bereich:");
-        _chkSplit.Margin = new Padding(3, 6, 6, 3);
-        _numSplitPercent = new NumericUpDown
+        Card(general, Theme.Icons.Reset, "Gemerkte Fensteranordnung zurücksetzen",
+            "Löscht alles Gemerkte (Größen, Monitore, Anordnungen je Konstellation) und merkt sich die aktuelle " +
+            "Anordnung der offenen Fenster neu – z. B. wenn sich falsche Größen festgesetzt haben.",
+            Ui.Button("Zurücksetzen …", (_, _) => _resetMemory(this)));
+        Ui.AddFiller(general);
+
+        // ---------------- Breite Monitore ----------------
+        var wide = NewPage();
+        var intro = Ui.Text("Angedockte Fenster (Windows-Andocken, z. B. Win+Pfeil links oder das Andock-Layout an der " +
+                            "Maximieren-Schaltfläche) merkt sich die App immer – samt Bereich und auch über das Minimieren " +
+                            "hinweg – und setzt sie nach einem Monitorwechsel wieder an diese Stelle. Zieht man ein angedocktes " +
+                            "Fenster heraus, bekommt es die passende Größe für den Monitor, auf dem es landet.", hint: true);
+        intro.Margin = new Padding(2, 0, 3, 10);
+        Ui.AddRow(wide, intro);
+
+        _chkSplit = Ui.Toggle();
+        var splitCard = Card(wide, Theme.Icons.Split, "Breite Monitore (ab 2:1) in zwei Bereiche teilen",
+            "Ein geteilter Monitor wird wie zwei Bildschirme behandelt. Gilt für Monitore ohne eigene Wahl.", _chkSplit);
+        splitCard.SetDetails("Ein geteilter Monitor wird wie zwei Bildschirme behandelt: Fenster werden auf einen Bereich " +
+                             "umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → 60 % eines Bereichs), ein maximiertes " +
+                             "Fenster füllt einen Bereich, und beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes " +
+                             "Fenster auf seiner Hälfte. Verschiebt man in Windows den Teiler zwischen zwei nebeneinander angedockten " +
+                             "Fenstern, folgt die Teilung diesem Teiler.");
+        _numSplitPercent = Number(MonitorSplit.MinPercent, MonitorSplit.MaxPercent, 5);
+        _splitRow = splitCard.AddRow("Linker Bereich", null, _numSplitPercent, Ui.Unit("%"));
+
+        _chkMaximizeToArea = Ui.Toggle();
+        var maxCard = Card(wide, Theme.Icons.Maximize, "Maximieren füllt nur den Bereich unter dem Mauszeiger",
+            "Noch einmal maximieren oder dabei die Umschalttaste halten ergibt den ganzen Monitor.", _chkMaximizeToArea);
+        maxCard.SetDetails("Gilt für die Maximieren-Schaltfläche und den Doppelklick auf die Titelleiste. Noch einmal maximieren " +
+                           "oder dabei die Umschalttaste halten ergibt den ganzen Monitor. Windows selbst kennt die Bereiche nicht: " +
+                           "Das Fenster wird kurz ganz maximiert und dann eingepasst.");
+
+        _chkAskNewMonitors = Ui.Toggle();
+        var askCard = Card(wide, Theme.Icons.Question, "Bei einem neuen breiten Monitor nachfragen",
+            "Fragt beim ersten Anschließen, ob er als ein Bildschirm oder als zwei Bereiche behandelt werden soll.", _chkAskNewMonitors);
+        askCard.SetDetails("Wird ein breiter Monitor zum ersten Mal angeschlossen, fragt die App, ob er als ein Bildschirm oder " +
+                           "als zwei Bereiche behandelt werden soll – erst, wenn sich einige Sekunden nichts mehr an den Anzeigen " +
+                           "ändert (zwei gleichzeitig angeschlossene Monitore kommen so in einer Frage), und bevor die Fenster " +
+                           "angeordnet werden.");
+
+        var recent = profiles.Recent().ToList();
+        if (recent.Count > 0)
         {
-            Width = 60, Minimum = MonitorSplit.MinPercent, Maximum = MonitorSplit.MaxPercent, Increment = 5,
-            TextAlign = HorizontalAlignment.Right, Margin = new Padding(3, 3, 3, 3),
-        };
-        splitRow.Controls.Add(_chkSplit);
-        splitRow.Controls.Add(_numSplitPercent);
-        splitRow.Controls.Add(new Label { Text = "%", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
-        Ui.AddRow(general, splitRow);
-        Ui.AddRow(general, Ui.Text("Ein geteilter Monitor wird wie zwei Bildschirme behandelt: Fenster werden auf einen Bereich " +
-                                   "umgerechnet statt auf die ganze Breite (60 % der Laptopbreite → 60 % eines Bereichs), ein maximiertes " +
-                                   "Fenster füllt einen Bereich, und beim Umschalten zwischen Bild-neben-Bild und einem Bild bleibt jedes " +
-                                   "Fenster auf seiner Hälfte. Verschiebt man in Windows den Teiler zwischen zwei nebeneinander angedockten " +
-                                   "Fenstern, folgt die Teilung diesem Teiler.",
-            hint: true, indent: 20));
-        _chkAskNewMonitors = Ui.Check("Bei einem neuen breiten Monitor nachfragen");
-        Ui.AddRow(general, _chkAskNewMonitors);
-        Ui.AddRow(general, Ui.Text("Wird ein breiter Monitor zum ersten Mal angeschlossen, fragt die App, ob er als ein Bildschirm oder " +
-                                   "als zwei Bereiche behandelt werden soll – erst, wenn sich einige Sekunden nichts mehr an den Anzeigen " +
-                                   "ändert (zwei gleichzeitig angeschlossene Monitore kommen so in einer Frage), und bevor die Fenster " +
-                                   "angeordnet werden.", hint: true, indent: 20));
-        Ui.AddRow(general, Ui.Text("Zuletzt angeschlossene Monitore:"));
-        var monitorTable = Ui.Table(3);
-        monitorTable.AutoSize = true;
-        monitorTable.Margin = new Padding(20, 0, 0, 6);
-        foreach (var profile in profiles.Recent())
-        {
-            string seen = profile.LastSeenUtc.ToLocalTime().ToString("d");
-            var label = new Label
+            var monitorsCard = Card(wide, Theme.Icons.Monitor, "Zuletzt angeschlossene Monitore",
+                "„Automatisch“ teilt nach der Einstellung oben (ab 2:1). Der Anteil links gilt für diesen Monitor.");
+            foreach (var profile in recent)
             {
-                Text = $"{(profile.Name.Length > 0 ? profile.Name : profile.Key)}  ({profile.Resolution}, {seen})",
-                AutoSize = true, Margin = new Padding(3, 7, 12, 3), Tag = L.NoTranslate,
-            };
-            var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, Margin = new Padding(3, 3, 6, 3) };
-            mode.Items.AddRange(["Automatisch", "Ein Bildschirm", "Zwei Bereiche"]);
-            mode.SelectedIndex = profile.Split switch { true => 2, false => 1, null => 0 };
-            var percent = new NumericUpDown
-            {
-                Width = 60, Minimum = MonitorSplit.MinPercent, Maximum = MonitorSplit.MaxPercent, Increment = 5,
-                TextAlign = HorizontalAlignment.Right, Margin = new Padding(3),
-                Value = (decimal)Math.Clamp(profile.LeftPercent ?? settings.SplitLeftPercent, MonitorSplit.MinPercent, MonitorSplit.MaxPercent),
-            };
-            mode.SelectedIndexChanged += (_, _) => percent.Enabled = mode.SelectedIndex != 1;
-            percent.Enabled = mode.SelectedIndex != 1;
-            monitorTable.Controls.Add(label);
-            monitorTable.Controls.Add(mode);
-            monitorTable.Controls.Add(percent);
-            _monitorRows.Add((profile, mode, percent));
+                string seen = profile.LastSeenUtc.ToLocalTime().ToString("d");
+                var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Margin = new Padding(3, 3, 6, 3) };
+                mode.Items.AddRange(["Automatisch", "Ein Bildschirm", "Zwei Bereiche"]);
+                mode.SelectedIndex = profile.Split switch { true => 2, false => 1, null => 0 };
+                var percent = Number(MonitorSplit.MinPercent, MonitorSplit.MaxPercent, 5);
+                percent.Value = (decimal)Math.Clamp(profile.LeftPercent ?? settings.SplitLeftPercent, MonitorSplit.MinPercent, MonitorSplit.MaxPercent);
+                mode.SelectedIndexChanged += (_, _) => percent.Enabled = mode.SelectedIndex != 1;
+                percent.Enabled = mode.SelectedIndex != 1;
+                var row = monitorsCard.AddRow(profile.Name.Length > 0 ? profile.Name : profile.Key,
+                    $"{profile.Resolution}, {seen}", mode, percent, Ui.Unit("%"));
+                row.Title.Tag = L.NoTranslate;
+                row.Description.Tag = L.NoTranslate;
+                _monitorRows.Add((profile, mode, percent));
+            }
         }
-        if (_monitorRows.Count > 0) Ui.AddRow(general, monitorTable);
-        Ui.AddRow(general, Ui.Text("„Automatisch“ teilt nach der Einstellung oben (ab 2:1). Der Anteil links gilt für diesen Monitor.",
-            hint: true, indent: 20));
-        _chkMaximizeToArea = Ui.Check("Maximieren füllt nur den Bereich unter dem Mauszeiger", indent: 20);
-        Ui.AddRow(general, _chkMaximizeToArea);
-        Ui.AddRow(general, Ui.Text("Gilt für die Maximieren-Schaltfläche und den Doppelklick auf die Titelleiste. Noch einmal maximieren " +
-                                   "oder dabei die Umschalttaste halten ergibt den ganzen Monitor. Windows selbst kennt die Bereiche nicht: " +
-                                   "Das Fenster wird kurz ganz maximiert und dann eingepasst.", hint: true, indent: 40));
 
-        var hotkeyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        _chkHotkey = Ui.Check("Tastenkürzel für das aktive Fenster:");
-        _chkHotkey.Margin = new Padding(3, 6, 6, 3);
-        _txtHotkey = new TextBox { Width = 200, ReadOnly = true, BackColor = SystemColors.Window, Cursor = Cursors.Hand };
-        _txtHotkey.Margin = new Padding(3, 3, 3, 3);
-        hotkeyRow.Controls.Add(_chkHotkey);
-        hotkeyRow.Controls.Add(_txtHotkey);
-        Ui.AddRow(general, hotkeyRow);
-        Ui.AddRow(general, Ui.Text("In das Feld klicken und die Tastenkombination drücken (z. B. Strg + Alt + R). " +
-                                   "Wendet eine passende feste Regel an, sonst wird das Fenster in den Arbeitsbereich eingepasst.",
-            hint: true, indent: 20));
-
-        Ui.AddRow(general, Ui.Heading("Monitortrennlinie"));
-        _chkSeparator = Ui.Check("Feine Linie zwischen den Monitoren anzeigen");
-        Ui.AddRow(general, _chkSeparator);
-        var sepRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(20, 0, 0, 0) };
-        sepRow.Controls.Add(new Label { Text = "Farbe:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-        _btnSeparatorColor = new Button { Width = 60, Height = 24, FlatStyle = FlatStyle.Flat, Margin = new Padding(3, 3, 12, 3) };
+        Ui.AddRow(wide, Ui.Heading("Monitortrennlinie"));
+        _chkSeparator = Ui.Toggle();
+        var sepCard = Card(wide, Theme.Icons.Line, "Feine Linie zwischen den Monitoren anzeigen",
+            "Zeigt bei mehreren Monitoren eine dünne Linie an der Grenze, damit man sieht, wo ein Bildschirm endet – " +
+            "hilfreich z. B. bei einem geteilten Ultrawide-Monitor. Die Linie lässt Mausklicks durch und wird bei " +
+            "Vollbildprogrammen ausgeblendet.", _chkSeparator);
+        _btnSeparatorColor = new Button { Width = 64, Height = 28, FlatStyle = FlatStyle.Flat, Margin = new Padding(3) };
+        _btnSeparatorColor.FlatAppearance.BorderColor = palette.ControlBorderBottom;
         _btnSeparatorColor.Click += (_, _) => PickSeparatorColor();
-        sepRow.Controls.Add(_btnSeparatorColor);
-        sepRow.Controls.Add(new Label { Text = "Stärke:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-        _numSeparatorThickness = new NumericUpDown { Width = 50, Minimum = 1, Maximum = 4, TextAlign = HorizontalAlignment.Right, Margin = new Padding(3) };
-        sepRow.Controls.Add(_numSeparatorThickness);
-        sepRow.Controls.Add(new Label { Text = "px", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
-        sepRow.Controls.Add(new Label { Text = "Deckkraft:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-        _numSeparatorOpacity = new NumericUpDown { Width = 55, Minimum = 10, Maximum = 100, Increment = 10, TextAlign = HorizontalAlignment.Right, Margin = new Padding(3) };
-        sepRow.Controls.Add(_numSeparatorOpacity);
-        sepRow.Controls.Add(new Label { Text = "%", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-        Ui.AddRow(general, sepRow);
-        Ui.AddRow(general, Ui.Text("Zeigt bei mehreren Monitoren eine dünne Linie an der Grenze, damit man sieht, wo ein Bildschirm endet – " +
-                                   "hilfreich z. B. bei einem geteilten Ultrawide-Monitor. Die Linie lässt Mausklicks durch und wird bei " +
-                                   "Vollbildprogrammen ausgeblendet.", hint: true, indent: 20));
-        _chkSeparator.CheckedChanged += (_, _) => sepRow.Enabled = _chkSeparator.Checked;
-
-        Ui.AddRow(general, Ui.Heading("System"));
-        _chkAutostart = Ui.Check("Mit Windows starten");
-        Ui.AddRow(general, _chkAutostart);
-        _chkVerbose = Ui.Check("Ausführliches Log (auch ignorierte Fenster protokollieren)");
-        Ui.AddRow(general, _chkVerbose);
-
-        var updateRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        _chkUpdates = Ui.Check("Einmal täglich nach Updates suchen");
-        _chkUpdates.Margin = new Padding(3, 6, 6, 3);
-        updateRow.Controls.Add(_chkUpdates);
-        var checkNow = Ui.Button("Jetzt suchen …", (_, _) => checkForUpdates(this));
-        updateRow.Controls.Add(checkNow);
-        Ui.AddRow(general, updateRow);
-        Ui.AddRow(general, Ui.Text("Fragt bei GitHub nach der neuesten Version (es werden keine Daten über Sie gesendet). Bei einer " +
-                                   "Installation für den eigenen Benutzer lässt sich das Update mit einem Klick installieren – die " +
-                                   "Datei wird vorher anhand ihrer Prüfsumme kontrolliert.", hint: true, indent: 20));
-        if (Updates.UpdateService.DisabledByPolicy)
-        {
-            _chkUpdates.Enabled = false;
-            checkNow.Enabled = false;
-            _chkUpdates.Text = "Nach Updates suchen (von der Installation abgeschaltet)";
-        }
-
-        var langRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        langRow.Controls.Add(new Label { Text = "Sprache:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-        _cmbLanguage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, Margin = new Padding(3) };
-        _cmbLanguage.Items.AddRange(["Automatisch (Windows-Sprache)", "Deutsch", "English"]);
-        langRow.Controls.Add(_cmbLanguage);
-        Ui.AddRow(general, langRow);
-
-        var adminHint = Ui.Text(
-            L.T("Hinweis: Fenster von Programmen, die mit Administratorrechten laufen, kann die App nur anpassen, " +
-                "wenn sie selbst als Administrator gestartet wurde (Rechtsklick auf die EXE → „Als Administrator ausführen“).") + " " +
-            L.T(AppInfo.IsElevated ? "Aktuell: läuft als Administrator." : "Aktuell: läuft ohne Administratorrechte."),
-            hint: true);
-        adminHint.Tag = L.NoTranslate;
-        adminHint.Margin = new Padding(3, 16, 3, 3);
-        Ui.AddRow(general, adminHint);
-
-        tabs.TabPages.Add(MakeTab("Allgemein", general));
+        _numSeparatorThickness = Number(1, 4);
+        _numSeparatorOpacity = Number(10, 100, 10);
+        _separatorRows.Add(sepCard.AddRow("Farbe", null, _btnSeparatorColor));
+        _separatorRows.Add(sepCard.AddRow("Stärke", null, _numSeparatorThickness, Ui.Unit("px")));
+        _separatorRows.Add(sepCard.AddRow("Deckkraft", null, _numSeparatorOpacity, Ui.Unit("%")));
+        _chkSeparator.CheckedChanged += (_, _) => _separatorRows.ForEach(r => r.Enabled = _chkSeparator.Checked);
+        Ui.AddFiller(wide);
 
         // ---------------- Feste Regeln ----------------
-        var rulesTable = Ui.Table(2);
-        rulesTable.Padding = new Padding(8);
-        rulesTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        rulesTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var rulesPage = NewPage(scroll: false);
+        _chkHotkey = Ui.Toggle();
+        _txtHotkey = new TextBox { Width = 190, ReadOnly = true, Cursor = Cursors.Hand, Margin = new Padding(3, 3, 9, 3) };
+        Card(rulesPage, Theme.Icons.Keyboard, "Tastenkürzel für das aktive Fenster",
+            "In das Feld klicken und die Tastenkombination drücken (z. B. Strg + Alt + R). " +
+            "Wendet eine passende feste Regel an, sonst wird das Fenster in den Arbeitsbereich eingepasst.", _txtHotkey, _chkHotkey);
 
-        Ui.AddRow(rulesTable, Ui.Text("Breite und Höhe beziehen sich auf den sichtbaren Fensterrahmen; % = Anteil am Arbeitsbereich " +
-                                      "des Monitors. Passen mehrere Regeln, gewinnt die genaueste (bestimmtes Programm und Monitor vor „*“ " +
-                                      "bzw. „Alle Monitore“)."), 2);
+        var rulesIntro = Ui.Text("Breite und Höhe beziehen sich auf den sichtbaren Fensterrahmen; % = Anteil am Arbeitsbereich " +
+                                 "des Monitors. Passen mehrere Regeln, gewinnt die genaueste (bestimmtes Programm und Monitor vor „*“ " +
+                                 "bzw. „Alle Monitore“).", hint: true);
+        rulesIntro.Margin = new Padding(2, 14, 3, 4);
+        Ui.AddRow(rulesPage, rulesIntro);
         _lblRulesModeHint = Ui.Text(string.Empty);
         _lblRulesModeHint.Tag = L.NoTranslate;
-        _lblRulesModeHint.ForeColor = Color.DarkGoldenrod;
-        Ui.AddRow(rulesTable, _lblRulesModeHint, 2);
+        _lblRulesModeHint.ForeColor = palette.Warning;
+        _lblRulesModeHint.Margin = new Padding(2, 0, 3, 6);
+        Ui.AddRow(rulesPage, _lblRulesModeHint);
 
         _rules = Ui.DetailsList();
-        Ui.Column(_rules, "Programm", 130);
-        Ui.Column(_rules, "Monitor", 195);
-        Ui.Column(_rules, "Breite", 60, HorizontalAlignment.Right);
-        Ui.Column(_rules, "Höhe", 60, HorizontalAlignment.Right);
-        Ui.Column(_rules, "Einheit", 55);
+        Ui.Column(_rules, "Programm", 150);
+        Ui.Column(_rules, "Monitor", 230);
+        Ui.Column(_rules, "Breite", 70, HorizontalAlignment.Right);
+        Ui.Column(_rules, "Höhe", 70, HorizontalAlignment.Right);
+        Ui.Column(_rules, "Einheit", 70);
         _rules.SelectedIndexChanged += (_, _) => UpdateRuleButtons();
         _rules.DoubleClick += (_, _) => EditSelectedRule();
         _rules.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Delete) DeleteSelectedRule();
         };
-        Ui.AddRow(rulesTable, _rules, sizeType: SizeType.Percent, height: 100);
+        Ui.AddRow(rulesPage, ListCard(_rules), sizeType: SizeType.Percent, height: 100);
 
-        var ruleButtons = Ui.Table(1);
-        ruleButtons.AutoSize = true;
-        ruleButtons.Dock = DockStyle.Top;
-        ruleButtons.Margin = new Padding(6, 0, 0, 0);
         _btnEdit = Ui.Button("Bearbeiten …", (_, _) => EditSelectedRule());
         _btnDelete = Ui.Button("Löschen", (_, _) => DeleteSelectedRule());
-        foreach (var b in new[]
-                 {
-                     Ui.Button("Hinzufügen …", (_, _) => AddRule()),
-                     _btnEdit,
-                     _btnDelete,
-                     Ui.Button("Aktuelles Fenster übernehmen …", (_, _) => AddRuleFromWindow()),
-                 })
-        {
-            b.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            Ui.AddRow(ruleButtons, b);
-        }
-        rulesTable.Controls.Add(ruleButtons, 1, rulesTable.RowCount - 1);
-
-        tabs.TabPages.Add(MakeTab("Feste Regeln", rulesTable));
+        var ruleButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
+        ruleButtons.Controls.AddRange([
+            Ui.Button("Hinzufügen …", (_, _) => AddRule(), accent: true),
+            _btnEdit,
+            _btnDelete,
+            Ui.Button("Aktuelles Fenster übernehmen …", (_, _) => AddRuleFromWindow()),
+        ]);
+        Ui.AddRow(rulesPage, ruleButtons);
 
         // ---------------- Ausschlussliste ----------------
-        var exclTable = Ui.Table(3);
-        exclTable.Padding = new Padding(8);
-        exclTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        exclTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        exclTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var exclPage = NewPage(scroll: false);
+        var exclIntro = Ui.Text("Fenster dieser Programme werden nie angepasst (Prozessname, z. B. game.exe). " +
+                                "Die Liste schlägt Programme vor, die gerade ein Fenster geöffnet haben.", hint: true);
+        exclIntro.Margin = new Padding(2, 0, 3, 8);
+        Ui.AddRow(exclPage, exclIntro);
 
-        Ui.AddRow(exclTable, Ui.Text("Fenster dieser Programme werden nie angepasst (Prozessname, z. B. game.exe). " +
-                                     "Die Liste schlägt Programme vor, die gerade ein Fenster geöffnet haben."), 3);
-
-        _excluded = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, Sorted = true };
-        _excluded.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode == Keys.Delete) RemoveExcluded();
-        };
-        Ui.AddRow(exclTable, _excluded, 3, SizeType.Percent, 100);
-
-        _cmbExclude = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Dock = DockStyle.Fill, Margin = new Padding(3, 5, 3, 3) };
+        _cmbExclude = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = 260 };
         _cmbExclude.Items.AddRange(Ui.RunningProcessNames());
         _cmbExclude.KeyDown += (_, e) =>
         {
@@ -394,32 +315,120 @@ internal sealed class SettingsForm : Form
                 e.SuppressKeyPress = true;
             }
         };
-        Ui.AddRow(exclTable, _cmbExclude);
-        exclTable.Controls.Add(Ui.Button("Hinzufügen", (_, _) => AddExcluded()), 1, exclTable.RowCount - 1);
-        exclTable.Controls.Add(Ui.Button("Entfernen", (_, _) => RemoveExcluded()), 2, exclTable.RowCount - 1);
+        Card(exclPage, Theme.Icons.Blocked, "Programm hinzufügen", null,
+            _cmbExclude, Ui.Button("Hinzufügen", (_, _) => AddExcluded(), accent: true));
 
-        tabs.TabPages.Add(MakeTab("Ausschlussliste", exclTable));
+        _excluded = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, Sorted = true };
+        _excluded.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Delete) RemoveExcluded();
+        };
+        var exclList = ListCard(_excluded);
+        exclList.Margin = new Padding(0, 8, 0, 0);
+        Ui.AddRow(exclPage, exclList, sizeType: SizeType.Percent, height: 100);
+        var exclButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
+        exclButtons.Controls.Add(Ui.Button("Entfernen", (_, _) => RemoveExcluded()));
+        Ui.AddRow(exclPage, exclButtons);
 
         // ---------------- Hintergrundbild ----------------
-        _wallpaperPage = new WallpaperPage(settings.Wallpaper, monitors, ApplyWallpaperAsync, RestoreWallpaperAsync);
-        tabs.TabPages.Add(MakeTab("Hintergrundbild", _wallpaperPage));
+        _wallpaperPage = new WallpaperPage(settings.Wallpaper, monitors, ApplyWallpaperAsync, RestoreWallpaperAsync)
+        {
+            Margin = Padding.Empty,
+        };
+
+        // ---------------- System ----------------
+        var system = NewPage();
+        _chkAutostart = Ui.Toggle();
+        _autostartCard = Card(system, Theme.Icons.Power, "Mit Windows starten", null, _chkAutostart);
+        _chkVerbose = Ui.Toggle();
+        Card(system, Theme.Icons.Document, "Ausführliches Log (auch ignorierte Fenster protokollieren)", null,
+            Ui.Button("Log anzeigen …", (_, _) => showLog()), _chkVerbose);
+
+        _chkUpdates = Ui.Toggle();
+        var checkNow = Ui.Button("Jetzt suchen …", (_, _) => checkForUpdates(this));
+        var updatesCard = Card(system, Theme.Icons.Update, "Einmal täglich nach Updates suchen",
+            "Fragt bei GitHub nach der neuesten Version (es werden keine Daten über Sie gesendet). Bei einer " +
+            "Installation für den eigenen Benutzer lässt sich das Update mit einem Klick installieren – die " +
+            "Datei wird vorher anhand ihrer Prüfsumme kontrolliert.", checkNow, _chkUpdates);
+        if (Updates.UpdateService.DisabledByPolicy)
+        {
+            _chkUpdates.Enabled = false;
+            checkNow.Enabled = false;
+            updatesCard.Title.Text = "Nach Updates suchen (von der Installation abgeschaltet)";
+        }
+
+        _cmbLanguage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230 };
+        _cmbLanguage.Items.AddRange(["Automatisch (Windows-Sprache)", "Deutsch", "English"]);
+        Card(system, Theme.Icons.Language, "Sprache", null, _cmbLanguage);
+
+        var adminHint = Ui.Text(
+            L.T("Hinweis: Fenster von Programmen, die mit Administratorrechten laufen, kann die App nur anpassen, " +
+                "wenn sie selbst als Administrator gestartet wurde (Rechtsklick auf die EXE → „Als Administrator ausführen“).") + " " +
+            L.T(AppInfo.IsElevated ? "Aktuell: läuft als Administrator." : "Aktuell: läuft ohne Administratorrechte."),
+            hint: true);
+        adminHint.Tag = L.NoTranslate;
+        adminHint.Margin = new Padding(2, 14, 3, 3);
+        Ui.AddRow(system, adminHint);
+        Ui.AddFiller(system);
+
+        // ---------------- Navigation und Rahmen ----------------
+        AddPage(Theme.Icons.Settings, "Allgemein", general);
+        AddPage(Theme.Icons.Monitor, "Breite Monitore", wide);
+        AddPage(Theme.Icons.List, "Feste Regeln", rulesPage);
+        AddPage(Theme.Icons.Blocked, "Ausschlussliste", exclPage);
+        AddPage(Theme.Icons.Picture, "Hintergrundbild", _wallpaperPage);
+        AddPage(Theme.Icons.System, "System", system);
+
+        var nav = Ui.Table(1);
+        nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        nav.Padding = new Padding(10, 4, 8, 0);
+        _search = new SearchBox(L.T("Einstellung suchen")) { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(2, 0, 2, 14) };
+        _search.Box.Tag = L.NoTranslate;
+        _search.Box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            Search(_search.Box.Text, keepFocus: false);
+        };
+        _search.Box.TextChanged += (_, _) =>
+        {
+            if (_search.Box.Text.Trim().Length >= 3) Search(_search.Box.Text, keepFocus: true);
+        };
+        Ui.AddRow(nav, _search);
+        foreach (var (item, _, _) in _pages) Ui.AddRow(nav, item);
+        Ui.AddFiller(nav);
+
+        _pageTitle = Ui.PageTitle(string.Empty);
+        _pageTitle.Tag = L.NoTranslate;
+        _pageHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        foreach (var (_, _, page) in _pages)
+        {
+            page.Dock = DockStyle.Fill;
+            page.Visible = false;
+            _pageHost.Controls.Add(page);
+        }
+        var content = Ui.Table(1);
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        content.Padding = new Padding(16, 0, 4, 0);
+        Ui.AddRow(content, _pageTitle);
+        Ui.AddRow(content, _pageHost, sizeType: SizeType.Percent, height: 100);
 
         // ---------------- Fußzeile ----------------
-        var root = Ui.Table(1);
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        Ui.AddRow(root, tabs, sizeType: SizeType.Percent, height: 100);
-
-        var footer = Ui.Table(2);
-        footer.AutoSize = true;
-        footer.Margin = new Padding(0, 8, 0, 0);
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var footer = new FooterPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(20, 12, 20, 12), AutoSize = true };
+        var footerTable = Ui.Table(2);
+        footerTable.AutoSize = true;
+        footerTable.Dock = DockStyle.Fill;
+        footerTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footerTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var version = Ui.Text(L.F("Version {0}", AppInfo.Version), hint: true);
         version.Tag = L.NoTranslate;
         version.Anchor = AnchorStyles.Left;
-        var leftButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Anchor = AnchorStyles.Left };
-        leftButtons.Controls.Add(Ui.Button("Log anzeigen …", (_, _) => showLog()));
-        leftButtons.Controls.Add(version);
+        version.Margin = new Padding(0, 4, 12, 4);
+        var leftInfo = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Anchor = AnchorStyles.Left };
+        leftInfo.Controls.Add(version);
+        var logLink = new LinkLabel { Text = "Log anzeigen …", AutoSize = true, Margin = new Padding(3, 4, 12, 4) };
+        logLink.LinkClicked += (_, _) => showLog();
+        leftInfo.Controls.Add(logLink);
         var projectLink = new LinkLabel
         {
             Text = "MIT-Lizenz · GitHub",
@@ -438,24 +447,39 @@ internal sealed class SettingsForm : Form
                 Logging.Log.Error("Projektseite konnte nicht geöffnet werden", ex);
             }
         };
-        leftButtons.Controls.Add(projectLink);
-        footer.Controls.Add(leftButtons, 0, 0);
+        leftInfo.Controls.Add(projectLink);
+        footerTable.Controls.Add(leftInfo, 0, 0);
         // Windows-üblich: OK = übernehmen und schließen, Abbrechen = verwerfen, Übernehmen = übernehmen, Fenster bleibt offen.
-        var ok = Ui.Button("OK", (_, _) => Save());
-        ok.MinimumSize = new Size(88, 0);
+        var ok = Ui.Button("OK", (_, _) => Save(), accent: true);
+        ok.MinimumSize = new Size(100, 0);
         var cancel = Ui.Button("Abbrechen", (_, _) => Close());
-        cancel.MinimumSize = new Size(88, 0);
+        cancel.MinimumSize = new Size(100, 0);
         var applyButton = Ui.Button("Übernehmen", (_, _) =>
         {
             // Sprache geändert: Fenster in der neuen Sprache neu öffnen.
             if (SaveSettings() && _settings.Language != _initialLanguage) _reopen();
         });
-        applyButton.MinimumSize = new Size(88, 0);
-        footer.Controls.Add(Ui.ButtonRow(applyButton, cancel, ok), 1, 0);
-        Ui.AddRow(root, footer);
+        applyButton.MinimumSize = new Size(100, 0);
+        footerTable.Controls.Add(Ui.ButtonRow(applyButton, cancel, ok), 1, 0);
+        footer.Controls.Add(footerTable);
+
+        var root = Ui.Table(2);
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowCount = 2;
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.Padding = new Padding(0, 8, 0, 0);
+        root.Controls.Add(nav, 0, 0);
+        root.Controls.Add(content, 1, 0);
+        root.Controls.Add(footer, 0, 1);
+        root.SetColumnSpan(footer, 2);
 
         CancelButton = cancel;
         Controls.Add(root);
+        ShowPage(0);
+        ActiveControl = _pages[0].Item; // nicht das Suchfeld, sonst ist dessen Hinweistext unsichtbar
+        Theme.ApplyForm(this);
         ResumeLayout(true);
 
         // Hotkey-Erfassung
@@ -464,8 +488,7 @@ internal sealed class SettingsForm : Form
         _txtHotkey.KeyUp += (_, _) => ShowHotkey();
         _txtHotkey.Leave += (_, _) => ShowHotkey();
 
-        _radPercent.CheckedChanged += (_, _) => UpdateModeDependentControls();
-        _radRules.CheckedChanged += (_, _) => UpdateModeDependentControls();
+        _cmbMode.SelectedIndexChanged += (_, _) => UpdateModeDependentControls();
         _chkFallback.CheckedChanged += (_, _) => UpdateModeDependentControls();
         _chkKeepAspect.CheckedChanged += (_, _) => UpdateModeDependentControls();
         _chkSplit.CheckedChanged += (_, _) => UpdateModeDependentControls();
@@ -476,18 +499,115 @@ internal sealed class SettingsForm : Form
         Load += (_, _) => Ui.ScaleColumns(_rules);
     }
 
-    private static TabPage MakeTab(string title, Control content)
+    private bool RulesMode => _cmbMode.SelectedIndex == 1;
+
+    // ---------------- Aufbau: Seiten, Karten, Navigation ----------------
+
+    /// <summary>Neue Seite: Karten untereinander, bei Bedarf mit Bildlaufleiste.</summary>
+    private TableLayoutPanel NewPage(bool scroll = true)
     {
-        var page = new TabPage(title) { UseVisualStyleBackColor = true, Padding = Padding.Empty };
-        page.Controls.Add(content);
+        var page = Ui.Table(1);
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        page.AutoScroll = scroll;
+        page.Padding = new Padding(0, 0, 12, 12);
         return page;
+    }
+
+    private static NumericUpDown Number(int min, int max, int increment = 1) => new()
+    {
+        Width = 72,
+        Minimum = min,
+        Maximum = max,
+        Increment = increment,
+        TextAlign = HorizontalAlignment.Right,
+        Margin = new Padding(3, 3, 4, 3),
+    };
+
+    private SettingsCard Card(TableLayoutPanel page, string icon, string title, string? description, params Control[] actions)
+    {
+        var card = new SettingsCard(icon, title, description, actions);
+        Ui.AddRow(page, card);
+        _cards.Add((card, page));
+        return card;
+    }
+
+    /// <summary>Liste in einem Kartenrahmen (Feste Regeln, Ausschlussliste).</summary>
+    private static Control ListCard(Control list)
+    {
+        var card = new SettingsCard(null, string.Empty, null) { Padding = new Padding(6), Dock = DockStyle.Fill, AutoSize = false };
+        card.Title.Visible = false;
+        card.Actions.Visible = false;
+        card.RowStyles[0] = new RowStyle(SizeType.Absolute, 0);
+        card.RowStyles[1] = new RowStyle(SizeType.Absolute, 0);
+        card.RowCount = 3;
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        list.Dock = DockStyle.Fill;
+        list.Margin = Padding.Empty;
+        card.Controls.Add(list, 0, 2);
+        card.SetColumnSpan(list, 3);
+        return card;
+    }
+
+    private void AddPage(string icon, string title, Control page)
+    {
+        var item = new NavItem(icon, L.T(title));
+        int index = _pages.Count;
+        item.Click += (_, _) => ShowPage(index);
+        _pages.Add((item, L.T(title), page));
+    }
+
+    private void ShowPage(int index)
+    {
+        for (int i = 0; i < _pages.Count; i++)
+        {
+            var (item, title, page) = _pages[i];
+            item.Selected = i == index;
+            if (i == index)
+            {
+                _pageTitle.Text = title;
+                page.Visible = true;
+                page.BringToFront();
+            }
+        }
+        for (int i = 0; i < _pages.Count; i++)
+            if (i != index) _pages[i].Page.Visible = false;
+    }
+
+    /// <summary>Springt zur ersten Karte, deren Texte den Suchbegriff enthalten.</summary>
+    private void Search(string text, bool keepFocus)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return;
+        var hit = _cards.FirstOrDefault(c => c.Card.SearchText.Contains(text, StringComparison.CurrentCultureIgnoreCase));
+        if (hit.Card == null) return;
+        int index = _pages.FindIndex(p => ReferenceEquals(p.Page, hit.Page));
+        if (index < 0) return;
+        ShowPage(index);
+        if (hit.Page is ScrollableControl scroll) scroll.ScrollControlIntoView(hit.Card);
+        if (!keepFocus) hit.Card.SelectNextControl(hit.Card, true, true, true, false);
+    }
+
+    /// <summary>Fußzeile mit eigener Hintergrundfarbe und Trennlinie oben.</summary>
+    private sealed class FooterPanel : Panel
+    {
+        public FooterPanel()
+        {
+            BackColor = Theme.Current.Footer;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(Theme.Current.Divider);
+            e.Graphics.DrawLine(pen, 0, 0, Width, 0);
+        }
     }
 
     private void LoadValues()
     {
         _chkEnabled.Checked = _settings.Enabled;
-        _radPercent.Checked = _settings.Mode == ResizeMode.Percent;
-        _radRules.Checked = _settings.Mode == ResizeMode.FixedRules;
+        _cmbMode.SelectedIndex = _settings.Mode == ResizeMode.FixedRules ? 1 : 0;
         _numHeightScaling.Value = Math.Clamp(_settings.PercentHeightScaling, 0, 100);
         _chkKeepAspect.Checked = _settings.PercentKeepAspectRatio;
         _chkFallback.Checked = _settings.PercentFallbackWithoutRule;
@@ -499,7 +619,7 @@ internal sealed class SettingsForm : Form
         _chkMaximizeToArea.Checked = _settings.MaximizeToSplitArea;
         _chkAskNewMonitors.Checked = _settings.AskForNewMonitors;
         _chkSeparator.Checked = _settings.Separator.Enabled;
-        _numSeparatorThickness.Parent!.Enabled = _settings.Separator.Enabled;
+        _separatorRows.ForEach(r => r.Enabled = _settings.Separator.Enabled);
         _separatorColor = _settings.Separator.GetColor();
         _btnSeparatorColor.BackColor = _separatorColor;
         _numSeparatorThickness.Value = _settings.Separator.Thickness;
@@ -516,7 +636,8 @@ internal sealed class SettingsForm : Form
             // Von der Installation pro Rechner eingerichtet (HKLM) – hier nicht änderbar.
             _chkAutostart.Checked = true;
             _chkAutostart.Enabled = false;
-            _chkAutostart.Text = "Mit Windows starten (von der Installation für alle Benutzer eingerichtet)";
+            _autostartCard.Description.Text = "Von der Installation für alle Benutzer eingerichtet.";
+            _autostartCard.Description.Visible = true;
         }
         else
         {
@@ -533,15 +654,15 @@ internal sealed class SettingsForm : Form
 
     private void UpdateModeDependentControls()
     {
-        _chkFallback.Enabled = _radRules.Checked;
+        _fallbackRow.Enabled = RulesMode;
         // Gilt für den Prozentual-Modus und für die prozentuale Anpassung ohne passende Regel.
-        _chkKeepAspect.Enabled = _radPercent.Checked || _chkFallback.Checked;
-        _numHeightScaling.Enabled = _chkKeepAspect.Enabled && !_chkKeepAspect.Checked;
-        _numSplitPercent.Enabled = _chkSplit.Checked;
-        _lblRulesModeHint.Text = _radRules.Checked
+        _aspectRow.Enabled = !RulesMode || _chkFallback.Checked;
+        _heightRow.Enabled = _aspectRow.Enabled && !_chkKeepAspect.Checked;
+        _splitRow.Enabled = _chkSplit.Checked;
+        _lblRulesModeHint.Text = RulesMode
             ? string.Empty
             : L.T("Modus ist „Prozentual“: Die Regeln werden derzeit nur für das Tastenkürzel verwendet.");
-        _lblRulesModeHint.Visible = !_radRules.Checked;
+        _lblRulesModeHint.Visible = !RulesMode;
     }
 
     // ---------------- Tastenkürzel ----------------
@@ -745,7 +866,7 @@ internal sealed class SettingsForm : Form
         if (!string.IsNullOrWhiteSpace(_cmbExclude.Text)) AddExcluded();
 
         _settings.Enabled = _chkEnabled.Checked;
-        _settings.Mode = _radRules.Checked ? ResizeMode.FixedRules : ResizeMode.Percent;
+        _settings.Mode = RulesMode ? ResizeMode.FixedRules : ResizeMode.Percent;
         _settings.PercentHeightScaling = (int)_numHeightScaling.Value;
         _settings.PercentKeepAspectRatio = _chkKeepAspect.Checked;
         _settings.PercentFallbackWithoutRule = _chkFallback.Checked;

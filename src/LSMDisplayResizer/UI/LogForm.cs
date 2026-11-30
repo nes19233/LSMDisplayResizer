@@ -3,6 +3,8 @@ using System.Text;
 using LSMDisplayResizer.Localization;
 using LSMDisplayResizer.Logging;
 
+using LSMDisplayResizer.UI.Fluent;
+
 namespace LSMDisplayResizer.UI;
 
 /// <summary>Zeigt die letzten Log-Einträge live an.</summary>
@@ -15,6 +17,7 @@ internal sealed class LogForm : Form
     public LogForm()
     {
         SuspendLayout();
+        Theme.Refresh();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
         Text = L.F("{0} {1} – Log", AppInfo.Name, AppInfo.Version);
@@ -36,7 +39,6 @@ internal sealed class LogForm : Form
             WordWrap = false,
             Dock = DockStyle.Fill,
             Font = new Font("Consolas", 9F),
-            BackColor = SystemColors.Window,
         };
         Ui.AddRow(table, _text, sizeType: SizeType.Percent, height: 100);
 
@@ -50,12 +52,13 @@ internal sealed class LogForm : Form
         left.Controls.Add(Ui.Button("Ordner öffnen", (_, _) => Open(AppInfo.DataDirectory)));
         left.Controls.Add(Ui.Button("Anzeige leeren", (_, _) => _text.Clear()));
         footer.Controls.Add(left, 0, 0);
-        footer.Controls.Add(Ui.ButtonRow(Ui.Button("Schließen", (_, _) => Close())), 1, 0);
+        footer.Controls.Add(Ui.ButtonRow(Ui.Button("Schließen", (_, _) => Close(), accent: true)), 1, 0);
         Ui.AddRow(table, footer);
 
         Controls.Add(table);
         ResumeLayout(true);
         L.Translate(this);
+        Theme.ApplyForm(this);
 
         var sb = new StringBuilder();
         foreach (var entry in Log.GetRecent()) sb.Append(entry).Append(Environment.NewLine);

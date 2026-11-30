@@ -3,6 +3,7 @@ using System.Globalization;
 using LSMDisplayResizer.Localization;
 using LSMDisplayResizer.Monitors;
 using LSMDisplayResizer.Settings;
+using LSMDisplayResizer.UI.Fluent;
 using LSMDisplayResizer.Wallpaper;
 
 namespace LSMDisplayResizer.UI;
@@ -54,7 +55,7 @@ internal sealed class WallpaperPage : UserControl
         Dock = DockStyle.Fill;
         var table = Ui.Table(1);
         table.AutoScroll = true;
-        table.Padding = new Padding(8);
+        table.Padding = new Padding(0, 0, 12, 12);
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         Ui.AddRow(table, Ui.Text("Ein großes Bild wird so auf alle Monitore verteilt, dass es nahtlos ineinander übergeht – " +
@@ -108,7 +109,7 @@ internal sealed class WallpaperPage : UserControl
             SelectionMode = DataGridViewSelectionMode.CellSelect,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             BackgroundColor = SystemColors.Window,
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
             EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2,
             Margin = new Padding(3, 6, 3, 3),
         };
@@ -151,8 +152,7 @@ internal sealed class WallpaperPage : UserControl
         Ui.AddRow(table, _chkAuto);
 
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
-        _btnApply = Ui.Button("Übernehmen und als Hintergrund setzen", async (_, _) => await RunBusy(applyRequested));
-        _btnApply.Font = new Font(_btnApply.Font, FontStyle.Bold);
+        _btnApply = Ui.Button("Übernehmen und als Hintergrund setzen", async (_, _) => await RunBusy(applyRequested), accent: true);
         _btnRestore = Ui.Button("Vorherigen Hintergrund wiederherstellen", async (_, _) => await RunBusy(restoreRequested));
         actions.Controls.Add(_btnApply);
         actions.Controls.Add(_btnRestore);
@@ -245,7 +245,7 @@ internal sealed class WallpaperPage : UserControl
         };
         if (!readOnly) col.DefaultCellStyle.Format = "0.#";
         if (header != "Monitor" && header != "Quelle") col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-        if (readOnly) col.DefaultCellStyle.ForeColor = SystemColors.GrayText;
+        if (readOnly) col.DefaultCellStyle.ForeColor = Theme.Current.TextSecondary;
         _grid.Columns.Add(col);
     }
 
@@ -278,7 +278,7 @@ internal sealed class WallpaperPage : UserControl
         if (!ok)
         {
             _lblStatus.Text = error;
-            _lblStatus.ForeColor = Color.DarkGoldenrod;
+            _lblStatus.ForeColor = Theme.Current.Warning;
         }
         e.Cancel = !ok;
     }
@@ -515,7 +515,7 @@ internal sealed class WallpaperPage : UserControl
         }
 
         _lblStatus.Text = string.Join(" ", parts);
-        _lblStatus.ForeColor = warn ? Color.DarkGoldenrod : SystemColors.GrayText;
+        _lblStatus.ForeColor = warn ? Theme.Current.Warning : Theme.Current.TextSecondary;
     }
 
     /// <summary>"DELL U3425WE – DISPLAY1 (…)" → "DISPLAY1"</summary>
@@ -550,7 +550,6 @@ internal sealed class WallpaperPage : UserControl
         Text = text,
         AutoSize = true,
         Margin = new Padding(3, 7, 3, 3),
-        ForeColor = SystemColors.ControlText,
     };
 
     protected override void Dispose(bool disposing)
