@@ -25,6 +25,17 @@ public class ReopenSizeTests
         Assert.Equal(expected, LSMDisplayResizer.Tracking.WindowTracker.SizeMatches(
             new System.Drawing.Size(w, h), new System.Drawing.Size(rw, rh), 1.0 / 1.75,
             new System.Drawing.Size(ww, wh)));
+
+    [Theory]
+    // Chrome nach dem Neustart auf dem Laptop (Arbeitsbereich 2880×1716): angedockt geschlossen, „fast maximiert“ geöffnet.
+    [InlineData(2780, 1650, true)]
+    [InlineData(2880, 1716, true)]
+    [InlineData(2450, 1460, true)]    // 85 %
+    [InlineData(2247, 1155, false)]   // normales Fenster
+    [InlineData(2880, 1000, false)]   // breit, aber nicht hoch
+    public void NearlyFills(int w, int h, bool expected) =>
+        Assert.Equal(expected, LSMDisplayResizer.Tracking.WindowTracker.NearlyFills(
+            new System.Drawing.Rectangle(0, 0, w, h), new System.Drawing.Rectangle(0, 0, 2880, 1716)));
 }
 
 public class MonitorKeyTests

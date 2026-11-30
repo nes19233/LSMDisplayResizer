@@ -125,6 +125,12 @@ internal sealed class WindowTracker : IDisposable
         /// <summary>Rahmen beim Beginn des Ziehens/der Größenänderung mit der Maus.</summary>
         public Rectangle DragStartFrame;
 
+        /// <summary>Prüfung „neu geöffnet“ ist eingeplant oder erledigt (siehe <see cref="ScheduleReopenCheck"/>).</summary>
+        public bool ReopenScheduled;
+
+        /// <summary>Wie oft die Prüfung „neu geöffnet“ für dieses Fenster schon lief.</summary>
+        public int ReopenAttempts;
+
         public void SetDock(MonitorDescriptor area, DockZone zone, Rectangle frame, bool appDocked)
         {
             Dock = zone;
@@ -289,6 +295,15 @@ internal sealed class WindowTracker : IDisposable
     /// <summary>Neue Fenster positionieren sich oft selbst – in dieser Zeit nicht eingreifen.</summary>
     private static readonly TimeSpan NewWindowGrace = TimeSpan.FromMilliseconds(1500);
 
+    /// <summary>
+    /// So lange nach dem ersten Erscheinen gilt ein Fenster noch als „neu geöffnet“ – für Programme, die erst minimiert,
+    /// unsichtbar oder verhüllt aufgehen oder ihre Größe erst nach einer Weile wiederherstellen (z. B. Chrome beim Start).
+    /// </summary>
+    private static readonly TimeSpan ReopenWindow = TimeSpan.FromSeconds(30);
+
+    /// <summary>Höchstzahl der Prüfungen „neu geöffnet“ je Fenster.</summary>
+    private const int MaxReopenAttempts = 3;
+
     /// <summary>Nach einer eigenen Änderung werden Ereignisse dieses Fensters kurz nur protokolliert.</summary>
     private static readonly TimeSpan OwnChangeSuppression = TimeSpan.FromMilliseconds(800);
 
@@ -397,7 +412,7 @@ internal sealed class WindowTracker : IDisposable
         foreach (uint ev in new[]
                  {
                      EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_OBJECT_LOCATIONCHANGE,
-                     EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
+                     EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
                  })
         {
             IntPtr hook = SetWinEventHook(ev, ev, IntPtr.Zero, _winEventCallback, 0, 0, flags);
@@ -469,6 +484,7 @@ internal sealed class WindowTracker : IDisposable
                     break;
 
                 case EVENT_OBJECT_SHOW:
+                case EVENT_OBJECT_UNCLOAKED: // z. B. Chrome: neue Fenster sind verhüllt, bis sie gezeichnet sind
                     if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF) return;
                     if (GetAncestor(hwnd, GA_ROOT) != hwnd) return;
                     Schedule(hwnd, Trigger.Shown);
@@ -559,6 +575,10 @@ internal sealed class WindowTracker : IDisposable
         // Ausgangszustand vor dem Ziehen. Bei angedockten Fenstern und solchen mit voller Höhe bleibt der letzte normale
         // Rahmen – zieht man sie heraus, bekommen sie ihn umgerechnet zurück (siehe UndockByDrag).
         var tw = GetOrAdd(hwnd, firstSeen: DateTime.MinValue, snap);
+        // Vom Benutzer mit der Maus bewegt: nicht mehr als „neu geöffnet“ anpassen. Eine eingeplante Prüfung entfällt; der
+        // Zustand des geschlossenen Fensters bleibt für ein anderes Fenster des Programms.
+        tw.ReopenScheduled = true;
+        if (_reopenChecks.Remove(hwnd, out var pendingCheck)) _closed.TryAdd(tw.Identity, pendingCheck.Closed);
         bool docked = reason == SkipReason.Arranged || (reason == SkipReason.None && tw.AppDocked);
         tw.DockedAtDragStart = docked ? snap.FrameRect : null;
         tw.DragStartFrame = snap.FrameRect;
@@ -667,6 +687,10 @@ internal sealed class WindowTracker : IDisposable
             ScheduleReopenCheck(hwnd, tw, now);
             return;
         }
+
+        // Zuerst minimiert aufgegangen oder Größe erst später wiederhergestellt: Prüfung „neu geöffnet“ jetzt (bzw. erneut).
+        if (!tw.ReopenScheduled && trigger != Trigger.Drag && now - tw.FirstSeen < ReopenWindow)
+            ScheduleReopenCheck(hwnd, tw, now);
 
         // Während einer Anzeigeänderung räumt Windows die Fenster um. Den Zustand von vorher behalten –
         // SettleAfterDisplayChange passt anschließend alle Fenster an. Ebenso, solange nur eine Ersatzanzeige aktiv ist.
@@ -898,10 +922,17 @@ internal sealed class WindowTracker : IDisposable
             if (monitor != null)
             {
                 bool isNew = !_windows.ContainsKey(hwnd);
-                var tw = GetOrAdd(hwnd, trigger == Trigger.Snapshot ? DateTime.MinValue : DateTime.UtcNow, snap);
-                // Maximiert oder in voller Höhe geöffnet: kann ein Programm sein, das angedockt geschlossen wurde und mit der
-                // angedockten Größe wieder aufgeht (siehe CheckReopened).
-                if (isNew && reason is SkipReason.Maximized or SkipReason.FullHeight) ScheduleReopenCheck(hwnd, tw, DateTime.UtcNow);
+                var now = DateTime.UtcNow;
+                var tw = GetOrAdd(hwnd, trigger == Trigger.Snapshot ? DateTime.MinValue : now, snap);
+                // Maximiert, in voller Höhe oder angedockt geöffnet: kann ein Programm sein, das angedockt geschlossen wurde und
+                // mit der angedockten Größe wieder aufgeht (siehe CheckReopened) – auch wenn es zuerst minimiert aufging.
+                bool opening = isNew || now - tw.FirstSeen < ReopenWindow;
+                // Angedockt nur beim ersten Erscheinen – später kann es der Benutzer selbst (per Tastatur) angedockt haben.
+                if ((opening && reason is SkipReason.Maximized or SkipReason.FullHeight) ||
+                    (isNew && reason == SkipReason.Arranged && !appDocked && trigger != Trigger.Snapshot))
+                {
+                    ScheduleReopenCheck(hwnd, tw, now);
+                }
                 // Eingefroren (Anzeigeänderung/Ersatzanzeige): Zustand von vorher behalten – Windows staucht beim
                 // Umräumen Fenster auf volle Höhe, das ist kein Andocken durch den Benutzer.
                 if (!Frozen)
@@ -987,9 +1018,11 @@ internal sealed class WindowTracker : IDisposable
     /// </summary>
     private void ScheduleReopenCheck(IntPtr hwnd, TrackedWindow tw, DateTime now)
     {
-        if (tw.Identity.Length == 0) return;
+        if (tw.Identity.Length == 0 || tw.ReopenScheduled || tw.ReopenAttempts >= MaxReopenAttempts) return;
+        tw.ReopenScheduled = true;
         RemoveDeadWindows(); // gerade geschlossene Fenster sofort übernehmen, nicht erst beim nächsten Aufräumen
         if (!_closed.Remove(tw.Identity, out var closed)) return;
+        tw.ReopenAttempts++;
         // Gemerkten Monitor je Konstellation übernehmen (z. B. nach einem Neustart).
         foreach (var (config, layout) in closed.Layouts) tw.Layouts.TryAdd(config, layout);
         _reopenChecks[hwnd] = (now + NewWindowGrace, closed);
@@ -1006,7 +1039,13 @@ internal sealed class WindowTracker : IDisposable
         {
             if (!_settings.Enabled || !_windows.TryGetValue(hwnd, out var tw) || tw.InMoveSize) return;
             var reason = WindowInspector.Check(hwnd, _excluded, out var snap);
-            if (snap == null || reason is not (SkipReason.None or SkipReason.Maximized)) return;
+            if (snap == null || reason is not (SkipReason.None or SkipReason.Maximized or SkipReason.Arranged))
+            {
+                // Noch minimiert, unsichtbar oder verhüllt (Chrome verhüllt neue Fenster, bis sie gezeichnet sind): später
+                // erneut prüfen, statt den Zustand des geschlossenen Fensters zu verlieren.
+                PutBackClosed(tw, closed);
+                return;
+            }
             var physical = _monitors.FromWindow(hwnd);
             if (physical == null || WindowInspector.IsFullScreen(snap, physical.Bounds)) return;
             // Angedockt oder maximiert geschlossen (z. B. beim Herunterfahren): an den entsprechenden Platz – vor der Prüfung
@@ -1029,6 +1068,8 @@ internal sealed class WindowTracker : IDisposable
             {
                 Log.Debug($"{snap.Describe()}: neu geöffnet auf {monitor.DisplayName}, Größe {snap.FrameRect.Width}×{snap.FrameRect.Height} " +
                           $"passt nicht zum geschlossenen Fenster ({closed.Frame.Width}×{closed.Frame.Height})");
+                // Vielleicht ein anderes Fenster des Programms oder die Größe kommt erst noch: Zustand behalten.
+                PutBackClosed(tw, closed);
                 // Ragt es trotzdem über den Bildschirm hinaus, wenigstens in den Arbeitsbereich holen.
                 var fitted = SizeCalculator.ClampToWorkArea(snap.FrameRect, monitor.WorkArea);
                 if (fitted != snap.FrameRect)
@@ -1045,6 +1086,16 @@ internal sealed class WindowTracker : IDisposable
         {
             Log.Error($"Fehler bei neu geöffnetem Fenster 0x{hwnd.ToInt64():X}", ex);
         }
+    }
+
+    /// <summary>
+    /// Prüfung „neu geöffnet“ hat (noch) nicht gepasst: Zustand des geschlossenen Fensters zurücklegen – für ein späteres
+    /// Ereignis dieses Fensters (innerhalb von <see cref="ReopenWindow"/>) oder ein anderes Fenster desselben Programms.
+    /// </summary>
+    private void PutBackClosed(TrackedWindow tw, ClosedWindow closed)
+    {
+        if (tw.Identity.Length > 0) _closed.TryAdd(tw.Identity, closed);
+        tw.ReopenScheduled = false;
     }
 
     /// <summary>
@@ -1584,10 +1635,17 @@ internal sealed class WindowTracker : IDisposable
 
         // Nur, wenn das neue Fenster zu dem geschlossenen passt (seine freie Größe, die angedockte volle Höhe oder maximiert) –
         // nicht für ein ganz anderes Fenster desselben Programms.
+        double scaleRatio = closed.Scale > 0 ? physical.Scale / closed.Scale : 1.0;
         bool plausible = maximizedNow || WindowInspector.SpansFullHeight(snap.FrameRect, physical.WorkArea) ||
-                         SizeMatches(snap.FrameRect.Size, closed.Frame.Size, closed.Scale > 0 ? physical.Scale / closed.Scale : 1.0,
-                             physical.WorkArea.Size);
-        if (!plausible) return false;
+                         SizeMatches(snap.FrameRect.Size, closed.Frame.Size, scaleRatio, physical.WorkArea.Size) ||
+                         ReopenedLikeArranged(snap.FrameRect, physical.WorkArea, closed, scaleRatio);
+        if (!plausible)
+        {
+            if (closed.Last is { IsArranged: true })
+                Log.Info($"{snap.Describe()}: {context} auf {physical.DisplayName}, beim Schließen angeordnet – Größe " +
+                         $"{snap.FrameRect.Width}×{snap.FrameRect.Height} passt nicht dazu, unverändert");
+            return false;
+        }
 
         // Bekannte Konstellation: dort zuletzt maximiert oder angedockt → wieder so. Aus dem geschlossenen Fenster – der
         // Eintrag des neuen Fensters beschreibt nur, wie es gerade aufgegangen ist.
@@ -1601,6 +1659,8 @@ internal sealed class WindowTracker : IDisposable
         }
         if (known is { Dock: { } zone } dock && FindMonitor(dock.MonitorId) is { } area)
         {
+            // Von Windows schon so angedockt wiederhergestellt: nichts zu tun.
+            if (reason == SkipReason.Arranged && IsNear(snap.FrameRect, zone.On(area.WorkArea))) return true;
             tw.UseNormalFrom(closed);
             DockInto(hwnd, snap, tw, area, zone, context + ", gemerkte Anordnung dieser Konstellation");
             return true;
@@ -1618,6 +1678,29 @@ internal sealed class WindowTracker : IDisposable
             Log.Debug($"{snap.Describe()}: {context}, beim Schließen angeordnet – kein passender Platz gefunden");
         return true;
     }
+
+    /// <summary>
+    /// Geht ein Fenster, das angedockt oder maximiert geschlossen wurde, so wieder auf, wie Programme das tun? Sie stellen
+    /// die angedockte Größe als normales Fenster wieder her und verkleinern sie auf einem kleineren Bildschirm auf (fast)
+    /// den Arbeitsbereich – Chrome z. B. rechnet in logischen Einheiten und lässt etwas Rand.
+    /// </summary>
+    private bool ReopenedLikeArranged(Rectangle frame, Rectangle work, ClosedWindow closed, double scaleRatio)
+    {
+        if (closed.Last is not { IsArranged: true } last) return false;
+        // Gefüllt geschlossen (maximiert oder Bereich ausgefüllt) und füllt jetzt fast den ganzen Arbeitsbereich.
+        if ((last.Maximized || last.Dock is { IsFull: true }) && NearlyFills(frame, work)) return true;
+        // Angedockte Größe wiederhergestellt (bekannt, wenn der Bereich der des letzten freien Zustands war).
+        if (last.Dock is { } zone && string.Equals(last.MonitorId, closed.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+            closed.WorkArea.Width > 0)
+        {
+            return SizeMatches(frame.Size, zone.On(closed.WorkArea).Size, scaleRatio, work.Size);
+        }
+        return false;
+    }
+
+    /// <summary>Füllt der Rahmen den Arbeitsbereich fast ganz aus (je mindestens 85 %)?</summary>
+    internal static bool NearlyFills(Rectangle frame, Rectangle work) =>
+        work.Width > 0 && work.Height > 0 && frame.Width >= work.Width * 0.85 && frame.Height >= work.Height * 0.85;
 
     /// <summary>
     /// Maximiertes Fenster per Tastatur (Win+Umschalt+Pfeil) oder vom Programm von einem anderen Monitor auf einen geteilten
