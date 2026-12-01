@@ -125,6 +125,12 @@ internal sealed class WindowTracker : IDisposable
         /// <summary>Rahmen beim Beginn des Ziehens/der Größenänderung mit der Maus.</summary>
         public Rectangle DragStartFrame;
 
+        /// <summary>
+        /// Aus einem angedockten oder (fast) maximierten Browserfenster herausgezogener Tab: freie Größe, die das neue Fenster
+        /// beim Loslassen bekommt (siehe <see cref="TornOffTab"/>).
+        /// </summary>
+        public MonitorChange? TearOff;
+
         /// <summary>Prüfung „neu geöffnet“ ist eingeplant oder erledigt (siehe <see cref="ScheduleReopenCheck"/>).</summary>
         public bool ReopenScheduled;
 
@@ -574,7 +580,11 @@ internal sealed class WindowTracker : IDisposable
 
         // Ausgangszustand vor dem Ziehen. Bei angedockten Fenstern und solchen mit voller Höhe bleibt der letzte normale
         // Rahmen – zieht man sie heraus, bekommen sie ihn umgerechnet zurück (siehe UndockByDrag).
+        bool isNew = !_windows.ContainsKey(hwnd);
+        // Chrome, Edge & Co. erzeugen beim Herausziehen eines Tabs ein neues Fenster und ziehen es gleich mit der Maus weiter.
+        var tearOff = isNew && reason == SkipReason.None ? TornOffTab(hwnd, snap, physical) : null;
         var tw = GetOrAdd(hwnd, firstSeen: DateTime.MinValue, snap);
+        tw.TearOff = tearOff;
         // Vom Benutzer mit der Maus bewegt: nicht mehr als „neu geöffnet“ anpassen. Eine eingeplante Prüfung entfällt; der
         // Zustand des geschlossenen Fensters bleibt für ein anderes Fenster des Programms.
         tw.ReopenScheduled = true;
@@ -582,7 +592,7 @@ internal sealed class WindowTracker : IDisposable
         bool docked = reason == SkipReason.Arranged || (reason == SkipReason.None && tw.AppDocked);
         tw.DockedAtDragStart = docked ? snap.FrameRect : null;
         tw.DragStartFrame = snap.FrameRect;
-        bool normal = reason == SkipReason.None && !docked && !IsFullHeight(snap, physical);
+        bool normal = reason == SkipReason.None && !docked && tearOff == null && !IsFullHeight(snap, physical);
         tw.Record(Reference(physical, snap.FrameRect), normal ? snap.FrameRect : null);
         tw.InMoveSize = true;
     }
@@ -612,10 +622,13 @@ internal sealed class WindowTracker : IDisposable
 
         _windows.TryGetValue(hwnd, out var known);
         Rectangle? dockedAtDragStart = null;
+        MonitorChange? tearOff = null;
         if (trigger == Trigger.Drag && known != null)
         {
             dockedAtDragStart = known.DockedAtDragStart;
             known.DockedAtDragStart = null;
+            tearOff = known.TearOff;
+            known.TearOff = null;
         }
 
         if (reason == SkipReason.Maximized && snap != null && trigger is Trigger.Location or Trigger.Drag && known != null &&
@@ -638,6 +651,28 @@ internal sealed class WindowTracker : IDisposable
         {
             HandleSkipped(hwnd, SkipReason.FullScreen, snap, trigger);
             return;
+        }
+
+        // Tab aus einem angedockten oder (fast) maximierten Browserfenster herausgezogen: freie Größe dort, wo er landet.
+        // Chrome, Edge, Brave, Opera, Vivaldi ziehen das neue Fenster mit der Maus (Ende des Ziehens), Firefox öffnet es erst
+        // beim Loslassen (neues Fenster erscheint).
+        if (!Frozen && _settings.Enabled)
+        {
+            if (tearOff is { } dragged && known != null && ResizeTornOff(snap, physical, known, dragged)) return;
+            bool newBrowserWindow = known == null && trigger is Trigger.Shown or Trigger.Location or Trigger.Foreground &&
+                                    IsBrowser(snap.ProcessName);
+            // Hängt das neue Fenster noch an der Maus (Browser ohne Windows-Ziehschleife), erst nach dem Loslassen prüfen.
+            if (newBrowserWindow && MouseButtonDown())
+            {
+                Schedule(hwnd, trigger);
+                return;
+            }
+            if (newBrowserWindow && TornOffTab(hwnd, snap, physical) is { } opened)
+            {
+                var added = GetOrAdd(hwnd, DateTime.UtcNow, snap);
+                added.ReopenScheduled = true; // kein wieder geöffnetes Fenster
+                if (ResizeTornOff(snap, physical, added, opened)) return;
+            }
         }
 
         // Angedocktes Fenster herausgezogen: Größe für den Monitor, auf dem es landet.
@@ -1811,6 +1846,97 @@ internal sealed class WindowTracker : IDisposable
         frame = DropFrame(snap.FrameRect, frame.Size, hasCursor ? new Point(cursor.X, cursor.Y) : null, target.Whole.WorkArea);
 
         Apply(snap, frame, $"aus dem angedockten Bereich gezogen auf {target.DisplayName}", how, target, tw, aspect);
+        return true;
+    }
+
+    /// <summary>Gängige Browser, die herausgezogene Tabs als neues Fenster öffnen.</summary>
+    private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "chromium.exe", "librewolf.exe",
+        "waterfox.exe", "floorp.exe", "zen.exe", "thorium.exe", "arc.exe", "iridium.exe", "palemoon.exe",
+    };
+
+    internal static bool IsBrowser(string processName) => Browsers.Contains(processName);
+
+    /// <summary>Linke oder rechte Maustaste gedrückt (auch bei vertauschten Tasten).</summary>
+    private static bool MouseButtonDown() =>
+        (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+
+    /// <summary>Ein Quellfenster muss mindestens so lange offen sein (sonst z. B. mehrere Fenster beim Browserstart).</summary>
+    private static readonly TimeSpan TearOffSourceMinAge = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Neues Browserfenster aus einem herausgezogenen Tab? Das ist es, wenn schon ein Fenster desselben Browsers offen ist und
+    /// das neue die Größe eines angedockten oder (fast) maximierten Fensters hat – Browser übernehmen beim Herausziehen die
+    /// Größe des Fensters, aus dem der Tab kommt. Rückgabe: freie Größe, die das neue Fenster bekommen soll, sonst null.
+    /// </summary>
+    private MonitorChange? TornOffTab(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical)
+    {
+        if (!IsBrowser(snap.ProcessName)) return null;
+        string identity = $"{snap.ProcessName}|{snap.ClassName}";
+        var now = DateTime.UtcNow;
+        bool hasCursor = GetCursorPos(out POINT cursor);
+
+        // Quellfenster: bevorzugt das unter dem Mauszeiger (dort wurde der Tab gegriffen).
+        (TrackedWindow Tw, WindowSnapshot Snap, SkipReason Reason)? source = null;
+        foreach (var (other, otherTw) in _windows)
+        {
+            if (other == hwnd || otherTw.Identity != identity || now - otherTw.FirstSeen < TearOffSourceMinAge) continue;
+            var otherReason = WindowInspector.Check(other, _excluded, out var otherSnap);
+            if (otherSnap == null || otherReason is not (SkipReason.None or SkipReason.Maximized or SkipReason.Arranged)) continue;
+            bool underCursor = hasCursor && otherSnap.FrameRect.Contains(cursor.X, cursor.Y);
+            if (source == null || underCursor) source = (otherTw, otherSnap, otherReason);
+            if (underCursor) break;
+        }
+        if (source is not { } src) return null;
+
+        var area = Reference(physical, snap.FrameRect);
+        bool srcArranged = src.Reason == SkipReason.Arranged || src.Tw.IsAppDockedAt(src.Snap.FrameRect);
+        if (!IsArrangedSize(snap.FrameRect.Size, area.WorkArea, physical.WorkArea, srcArranged ? src.Snap.FrameRect.Size : null))
+            return null;
+
+        // Freie Größe: die letzte des Quellfensters – war es selbst frei (fast) maximiert, ein üblicher Anteil des Bildschirms.
+        var tw = src.Tw;
+        if (tw.HasNormalFrame && !IsArrangedSize(tw.Frame.Size, tw.WorkArea, tw.WorkArea, null))
+            return MonitorChange.Of(tw);
+        return new MonitorChange(area.DisplayName, area.WorkArea, DefaultFreeFrame(area.WorkArea), area.Scale);
+    }
+
+    /// <summary>
+    /// Größe eines angedockten oder (fast) maximierten Fensters: füllt den Arbeitsbereich (des Bereichs oder ganzen Monitors)
+    /// fast aus, hat dessen volle Höhe oder genau die Größe des angedockten Quellfensters. Nur die Größe zählt – das neue
+    /// Fenster hängt beim Herausziehen am Mauszeiger.
+    /// </summary>
+    internal static bool IsArrangedSize(Size size, Rectangle areaWork, Rectangle monitorWork, Size? arrangedSource)
+    {
+        static bool Fills(Size s, Rectangle w) => NearlyFills(new Rectangle(Point.Empty, s), w);
+        static bool FullHeight(Size s, Rectangle w) => w.Height > 0 && s.Height >= w.Height - Math.Max(8, w.Height / 100);
+        if (Fills(size, areaWork) || Fills(size, monitorWork) || FullHeight(size, areaWork) || FullHeight(size, monitorWork)) return true;
+        return arrangedSource is { } a && Math.Abs(size.Width - a.Width) <= 8 && Math.Abs(size.Height - a.Height) <= 8;
+    }
+
+    /// <summary>Freie Größe ohne gemerkten Wert: 60 % × 75 % des Arbeitsbereichs, mittig.</summary>
+    internal static Rectangle DefaultFreeFrame(Rectangle work)
+    {
+        var size = new Size((int)Math.Round(work.Width * 0.6), (int)Math.Round(work.Height * 0.75));
+        return new Rectangle(work.Left + (work.Width - size.Width) / 2, work.Top + (work.Height - size.Height) / 2, size.Width, size.Height);
+    }
+
+    /// <summary>
+    /// Herausgezogenen Tab auf die freie Größe <paramref name="free"/> bringen, umgerechnet auf den Bereich unter dem
+    /// Mauszeiger. Das Fenster bleibt, wo es losgelassen wurde (Mauszeiger an derselben Stelle der Tableiste).
+    /// Rückgabe: erledigt.
+    /// </summary>
+    private bool ResizeTornOff(WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, MonitorChange free)
+    {
+        bool hasCursor = GetCursorPos(out POINT cursor);
+        var point = hasCursor && physical.Bounds.Contains(cursor.X, cursor.Y)
+            ? new Point(cursor.X, cursor.Y)
+            : new Point(snap.FrameRect.Left + snap.FrameRect.Width / 2, snap.FrameRect.Top + snap.FrameRect.Height / 2);
+        var target = MonitorSplit.AreaFor(physical, free.WholeWide, point, SplitFor(physical));
+        if (TargetFrame(snap, free, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
+        frame = DropFrame(snap.FrameRect, frame.Size, hasCursor ? new Point(cursor.X, cursor.Y) : null, target.Whole.WorkArea);
+        Apply(snap, frame, $"Tab herausgezogen auf {target.DisplayName}", how, target, tw, aspect);
         return true;
     }
 

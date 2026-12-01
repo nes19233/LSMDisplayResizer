@@ -182,6 +182,8 @@ internal static class NativeMethods
     public static extern bool GetCursorPos(out POINT lpPoint);
 
     public const int VK_SHIFT = 0x10;
+    public const int VK_LBUTTON = 0x01;
+    public const int VK_RBUTTON = 0x02;
 
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vKey);
