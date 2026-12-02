@@ -1,4 +1,5 @@
 using LSMDisplayResizer.Tracking;
+using LSMDisplayResizer.Resizing;
 
 namespace LSMDisplayResizer.Tests;
 
@@ -34,11 +35,33 @@ public class TearOffTests
     }
 
     [Fact]
-    public void DefaultFreeFrame_IsCenteredShare()
+    public void DefaultFreeFrame_IsCentered16By10()
     {
         var frame = WindowTracker.DefaultFreeFrame(new Rectangle(100, 0, 2880, 1716));
-        Assert.Equal(new Rectangle(676, 214, 1728, 1287), frame);
+        Assert.Equal(new Rectangle(676, 318, 1728, 1080), frame);
         Assert.False(WindowTracker.IsArrangedSize(frame.Size, Laptop, Laptop, null));
+    }
+
+    [Theory]
+    [InlineData(1920, 1552, 1152, 720)]  // halber breiter Monitor: nicht fast quadratisch wie der Bereich
+    [InlineData(1920, 1032, 1152, 720)]  // Full HD
+    [InlineData(1920, 700, 840, 525)]    // sehr niedrig: durch 75 % der Höhe begrenzt
+    [InlineData(1080, 1872, 972, 608)]   // hochkant
+    public void DefaultFreeFrame_KeepsWindowShapeNotScreenShape(int workW, int workH, int w, int h)
+    {
+        var frame = WindowTracker.DefaultFreeFrame(new Rectangle(0, 0, workW, workH));
+        Assert.Equal(new Size(w, h), frame.Size);
+        Assert.InRange(SizeCalculator.AspectOf(frame.Size), 1.59, 1.61);
+    }
+
+    [Fact]
+    public void ScaledCutWindow_KeepsShape()
+    {
+        // Höhe auf Full HD gekürzt (1283 × 1032), dann von Windows auf einen Monitor mit 150 % skaliert: gleiche Form –
+        // das gemerkte ursprüngliche Seitenverhältnis gilt weiter.
+        double cut = SizeCalculator.AspectOf(new Size(1283, 1032));
+        Assert.False(SizeCalculator.AspectDiffers(new Size(1925, 1548), cut));
+        Assert.True(SizeCalculator.AspectDiffers(new Size(1500, 1032), cut)); // vom Benutzer breiter gezogen
     }
 
     [Theory]

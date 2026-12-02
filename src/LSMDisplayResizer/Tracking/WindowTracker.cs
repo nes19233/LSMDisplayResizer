@@ -88,10 +88,11 @@ internal sealed class WindowTracker : IDisposable
         /// <summary>
         /// Ursprüngliches Seitenverhältnis (Breite ÷ Höhe), wenn die App die Höhe kürzen musste, weil der Bildschirm nicht
         /// hoch genug war. Beim nächsten Wechsel bekommt das Fenster wieder diese Form. Gilt nur, solange das Fenster die
-        /// gekürzte Größe hat – ändert der Benutzer die Größe, zählt die neue Form.
+        /// gekürzte Form hat – ändert der Benutzer die Größe, zählt die neue Form. Verschiebt Windows das Fenster auf einen
+        /// Monitor mit anderer Skalierung, ändert sich nur die Größe, nicht die Form: Das gemerkte Verhältnis bleibt.
         /// </summary>
         public double? Aspect;
-        private Size _aspectFor;
+        private double _aspectFor;
 
         /// <summary>Gemerkte Anordnung je Monitorkonstellation (Schlüssel: Geräte-IDs aller angeschlossenen Monitore).</summary>
         public readonly Dictionary<string, LayoutEntry> Layouts = new(StringComparer.OrdinalIgnoreCase);
@@ -163,7 +164,8 @@ internal sealed class WindowTracker : IDisposable
         {
             MonitorId = MonitorId, MonitorName = MonitorName, PhysicalId = PhysicalId, WholeWide = WholeWide, Frame = Frame,
             WorkArea = WorkArea, Scale = Scale, HasNormalFrame = HasNormalFrame, Identity = Identity, FirstSeen = DateTime.MinValue,
-            Aspect = Aspect, Dock = Dock, DockMonitorId = DockMonitorId, DockFrame = DockFrame, AppDocked = AppDocked,
+            Aspect = Aspect, _aspectFor = _aspectFor, Dock = Dock, DockMonitorId = DockMonitorId, DockFrame = DockFrame,
+            AppDocked = AppDocked,
         };
 
         /// <summary>
@@ -180,6 +182,7 @@ internal sealed class WindowTracker : IDisposable
             WorkArea = closed.WorkArea;
             Scale = closed.Scale;
             Aspect = closed.Aspect;
+            _aspectFor = SizeCalculator.AspectOf(closed.Frame.Size); // gekürzte Form beim Schließen
             WholeWide = closed.IsWholeWide;
             HasNormalFrame = true;
             WasMaxOrMin = false;
@@ -194,8 +197,8 @@ internal sealed class WindowTracker : IDisposable
             WasNormal = frame != null;
             if (frame is not { } f) return;
             WasMaxOrMin = false;
-            if (Aspect != null && (Math.Abs(f.Width - _aspectFor.Width) > 8 || Math.Abs(f.Height - _aspectFor.Height) > 8))
-                Aspect = null; // Größe geändert → die neue Form gilt
+            if (Aspect != null && SizeCalculator.AspectDiffers(f.Size, _aspectFor))
+                Aspect = null; // Form geändert → die neue gilt
             ClearDock();
             MonitorId = monitor.Key;
             MonitorName = monitor.DisplayName;
@@ -215,7 +218,7 @@ internal sealed class WindowTracker : IDisposable
         public void KeepAspect(double? aspect, Size actual)
         {
             Aspect = aspect is { } a && SizeCalculator.AspectDiffers(actual, a) ? a : null;
-            _aspectFor = actual;
+            _aspectFor = SizeCalculator.AspectOf(actual);
         }
 
         /// <summary>Gewünschtes Seitenverhältnis: das gemerkte ursprüngliche oder das des letzten normalen Rahmens.</summary>
@@ -1586,7 +1589,7 @@ internal sealed class WindowTracker : IDisposable
         Rectangle normal = tw.HasNormalFrame
             ? SizeCalculator.Percent(tw.WorkArea, tw.Frame, area.WorkArea, tw.Frame, keepCurrentPosition: false,
                 _settings.PercentHeightScaling / 100.0, tw.Scale, area.Scale, _settings.PercentKeepAspectRatio, normalAspect)
-            : Rectangle.Inflate(area.WorkArea, -area.WorkArea.Width / 8, -area.WorkArea.Height / 8);
+            : DefaultFreeFrame(area.WorkArea);
 
         tw.SuppressUntil = DateTime.UtcNow + TimeSpan.FromSeconds(2);
         bool ok = WindowMover.MoveMaximized(hwnd, normal);
@@ -1895,11 +1898,21 @@ internal sealed class WindowTracker : IDisposable
         if (!IsArrangedSize(snap.FrameRect.Size, area.WorkArea, physical.WorkArea, srcArranged ? src.Snap.FrameRect.Size : null))
             return null;
 
-        // Freie Größe: die letzte des Quellfensters – war es selbst frei (fast) maximiert, ein üblicher Anteil des Bildschirms.
-        var tw = src.Tw;
-        if (tw.HasNormalFrame && !IsArrangedSize(tw.Frame.Size, tw.WorkArea, tw.WorkArea, null))
-            return MonitorChange.Of(tw);
+        // Freie Größe: die letzte des Quellfensters, sonst die eines anderen Fensters desselben Browsers (mit seinem
+        // Seitenverhältnis). Gibt es keine, eine übliche Fenstergröße – nicht die Form des Bildschirms.
+        if (FreeSize(src.Tw) is { } own) return own;
+        foreach (var (other, otherTw) in _windows)
+        {
+            if (other != hwnd && otherTw != src.Tw && otherTw.Identity == identity && FreeSize(otherTw) is { } free)
+                return free;
+        }
         return new MonitorChange(area.DisplayName, area.WorkArea, DefaultFreeFrame(area.WorkArea), area.Scale);
+
+        // Gemerkte freie Größe – eine wegen eines niedrigen Bildschirms gekürzte zählt (das Verhältnis ist gemerkt).
+        static MonitorChange? FreeSize(TrackedWindow tw) =>
+            tw.HasNormalFrame && (tw.Aspect != null || !IsArrangedSize(tw.Frame.Size, tw.WorkArea, tw.WorkArea, null))
+                ? MonitorChange.Of(tw)
+                : null;
     }
 
     /// <summary>
@@ -1915,10 +1928,19 @@ internal sealed class WindowTracker : IDisposable
         return arrangedSource is { } a && Math.Abs(size.Width - a.Width) <= 8 && Math.Abs(size.Height - a.Height) <= 8;
     }
 
-    /// <summary>Freie Größe ohne gemerkten Wert: 60 % × 75 % des Arbeitsbereichs, mittig.</summary>
+    /// <summary>Seitenverhältnis einer freien Größe ohne gemerkten Wert (16:10, übliche Fensterform).</summary>
+    internal const double DefaultFreeAspect = 16.0 / 10.0;
+
+    /// <summary>
+    /// Freie Größe ohne gemerkten Wert: Fenster im Verhältnis 16:10, so groß, dass es in 60 % der Breite und 75 % der Höhe
+    /// des Arbeitsbereichs passt (auf einem hochkant gestellten Bildschirm in 90 % der Breite), mittig. Nicht die Form des
+    /// Bildschirms – sonst würde ein Fenster auf einem halben breiten Monitor fast quadratisch.
+    /// </summary>
     internal static Rectangle DefaultFreeFrame(Rectangle work)
     {
-        var size = new Size((int)Math.Round(work.Width * 0.6), (int)Math.Round(work.Height * 0.75));
+        double maxW = work.Width * (work.Width < work.Height ? 0.9 : 0.6), maxH = work.Height * 0.75;
+        double w = Math.Min(maxW, maxH * DefaultFreeAspect);
+        var size = new Size((int)Math.Round(w), (int)Math.Round(w / DefaultFreeAspect));
         return new Rectangle(work.Left + (work.Width - size.Width) / 2, work.Top + (work.Height - size.Height) / 2, size.Width, size.Height);
     }
 
