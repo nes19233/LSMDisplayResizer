@@ -336,7 +336,11 @@ internal sealed class WindowTracker : IDisposable
     /// </summary>
     private readonly Dictionary<string, ClosedWindow> _closed = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Neu geöffnete Fenster, die nach der Schonfrist mit ihrem geschlossenen Vorgänger verglichen werden.</summary>
-    private readonly Dictionary<IntPtr, (DateTime Due, ClosedWindow Closed)> _reopenChecks = [];
+    /// <summary>
+    /// Eingeplante Prüfungen „neu geöffnet“. Ohne geschlossenes Fenster (null) nur die Prüfung, ob das neue Fenster über
+    /// der Teilung eines breiten Monitors liegt (siehe <see cref="FitAcrossSplit"/>).
+    /// </summary>
+    private readonly Dictionary<IntPtr, (DateTime Due, ClosedWindow? Closed)> _reopenChecks = [];
     private readonly Dictionary<IntPtr, (DateTime Due, Trigger Trigger)> _pending = [];
     private readonly WinEventDelegate _winEventCallback; // Feld hält den Delegaten vor dem GC fest
     private readonly List<IntPtr> _hooks = [];
@@ -591,7 +595,8 @@ internal sealed class WindowTracker : IDisposable
         // Vom Benutzer mit der Maus bewegt: nicht mehr als „neu geöffnet“ anpassen. Eine eingeplante Prüfung entfällt; der
         // Zustand des geschlossenen Fensters bleibt für ein anderes Fenster des Programms.
         tw.ReopenScheduled = true;
-        if (_reopenChecks.Remove(hwnd, out var pendingCheck)) _closed.TryAdd(tw.Identity, pendingCheck.Closed);
+        if (_reopenChecks.Remove(hwnd, out var pendingCheck) && pendingCheck.Closed is { } pendingClosed)
+            _closed.TryAdd(tw.Identity, pendingClosed);
         bool docked = reason == SkipReason.Arranged || (reason == SkipReason.None && tw.AppDocked);
         tw.DockedAtDragStart = docked ? snap.FrameRect : null;
         tw.DragStartFrame = snap.FrameRect;
@@ -1059,7 +1064,17 @@ internal sealed class WindowTracker : IDisposable
         if (tw.Identity.Length == 0 || tw.ReopenScheduled || tw.ReopenAttempts >= MaxReopenAttempts) return;
         tw.ReopenScheduled = true;
         RemoveDeadWindows(); // gerade geschlossene Fenster sofort übernehmen, nicht erst beim nächsten Aufräumen
-        if (!_closed.Remove(tw.Identity, out var closed)) return;
+        if (!_closed.Remove(tw.Identity, out var closed))
+        {
+            // Kein geschlossenes Fenster des Programms: Ein während der Laufzeit neu geöffnetes Fenster trotzdem darauf
+            // prüfen, ob es über der Teilung eines breiten Monitors liegt (nicht beim Start – die lagen schon so).
+            if (tw.FirstSeen != DateTime.MinValue)
+            {
+                _reopenChecks[hwnd] = (now + NewWindowGrace, null);
+                if (!_debounceTimer.Enabled) _debounceTimer.Start();
+            }
+            return;
+        }
         tw.ReopenAttempts++;
         // Gemerkten Monitor je Konstellation übernehmen (z. B. nach einem Neustart).
         foreach (var (config, layout) in closed.Layouts) tw.Layouts.TryAdd(config, layout);
@@ -1071,12 +1086,20 @@ internal sealed class WindowTracker : IDisposable
     /// Passt ein neu geöffnetes Fenster an, wenn das Programm die Größe seines zuletzt geschlossenen Fensters von einem
     /// anderen Monitor (oder anderer Auflösung) wiederhergestellt hat – ausgehend von dessen Zustand.
     /// </summary>
-    private void CheckReopened(IntPtr hwnd, ClosedWindow closed)
+    private void CheckReopened(IntPtr hwnd, ClosedWindow? closed)
     {
         try
         {
             if (!_settings.Enabled || !_windows.TryGetValue(hwnd, out var tw) || tw.InMoveSize) return;
             var reason = WindowInspector.Check(hwnd, _excluded, out var snap);
+            if (closed == null)
+            {
+                if (snap == null || reason != SkipReason.None || _monitors.FromWindow(hwnd) is not { } screen ||
+                    WindowInspector.IsFullScreen(snap, screen.Bounds) || IsFullHeight(snap, screen))
+                    return;
+                FitAcrossSplit(hwnd, snap, screen, tw, null);
+                return;
+            }
             if (snap == null || reason is not (SkipReason.None or SkipReason.Maximized or SkipReason.Arranged))
             {
                 // Noch minimiert, unsichtbar oder verhüllt (Chrome verhüllt neue Fenster, bis sie gezeichnet sind): später
@@ -1090,6 +1113,7 @@ internal sealed class WindowTracker : IDisposable
             // auf volle Höhe, denn angedockte Fenster gehen meist mit der angedockten Größe als normale Fenster wieder auf.
             if (TryReopenArranged(hwnd, snap, reason, physical, tw, closed)) return;
             if (reason != SkipReason.None || IsFullHeight(snap, physical)) return;
+            if (FitAcrossSplit(hwnd, snap, physical, tw, closed)) return;
             var monitor = Reference(physical, snap.FrameRect);
 
             bool otherMonitor = !string.Equals(closed.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
@@ -1124,6 +1148,71 @@ internal sealed class WindowTracker : IDisposable
         {
             Log.Error($"Fehler bei neu geöffnetem Fenster 0x{hwnd.ToInt64():X}", ex);
         }
+    }
+
+    /// <summary>
+    /// Neu geöffnetes Fenster liegt über der Teilung eines geteilten breiten Monitors – z. B. öffnet Excel eine Mappe mit der
+    /// Fenstergröße, die in der Datei gespeichert ist (womöglich auf einem ganz anderen Bildschirm). Die App holt es in den
+    /// Bereich unter seiner Mitte: mit der gemerkten freien Größe des Programms (vom geschlossenen Fenster oder einem
+    /// anderen offenen), sonst verkleinert mit gleicher Form. Nicht, wenn das Programm zuletzt bewusst über den ganzen
+    /// breiten Monitor ging. Rückgabe: erledigt.
+    /// </summary>
+    private bool FitAcrossSplit(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, ClosedWindow? closed)
+    {
+        if (!_settings.Enabled || Frozen || DateTime.UtcNow < tw.SuppressUntil) return false;
+        double? split = SplitFor(physical);
+        var parts = MonitorSplit.Parts(physical, split);
+        if (!CrossesSplit(snap.FrameRect, parts.Select(p => p.WorkArea).ToList())) return false;
+        if (closed is { IsWholeWide: true }) return false;
+
+        // Ein anderes offenes Fenster des Programms geht ebenfalls über den ganzen breiten Monitor: so gewollt. Sonst dient
+        // seine freie Größe als Vorlage, wenn kein geschlossenes Fenster gemerkt ist.
+        MonitorChange? free = closed is { } c
+            ? new MonitorChange(c.MonitorName, c.WorkArea, c.Frame, c.Scale, c.Aspect, c.IsWholeWide)
+            : null;
+        foreach (var (other, otherTw) in _windows)
+        {
+            if (other == hwnd || otherTw.Identity != tw.Identity || !otherTw.HasNormalFrame) continue;
+            if (otherTw.WholeWide && otherTw.WasNormal &&
+                string.Equals(otherTw.MonitorId, physical.Key, StringComparison.OrdinalIgnoreCase)) return false;
+            if (free == null && !otherTw.WholeWide) free = MonitorChange.Of(otherTw);
+        }
+
+        var frame = snap.FrameRect;
+        var target = MonitorSplit.AreaFor(physical, wholeWide: false,
+            new Point(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2), split);
+        string context = $"neu geöffnet über beide Bereiche von {physical.DisplayName}";
+        if (free is { } previous &&
+            TargetFrame(snap, previous, target, keepPosition: closed == null) is (Rectangle targetFrame, string how, var aspect))
+        {
+            Apply(snap, targetFrame, context, how + ", gemerkte freie Größe", target, tw, aspect);
+            return true;
+        }
+
+        // Keine gemerkte Größe: mit gleicher Form so verkleinern, dass es in 90 % des Bereichs passt.
+        var work = target.WorkArea;
+        double f = Math.Min(1.0, Math.Min(work.Width * 0.9 / frame.Width, work.Height * 0.9 / frame.Height));
+        var size = new Size((int)Math.Round(frame.Width * f), (int)Math.Round(frame.Height * f));
+        var fitted = SizeCalculator.ClampToWorkArea(new Rectangle(frame.Location, size), work);
+        Apply(snap, fitted, context, "mit gleicher Form in den Bereich geholt", target, tw,
+            _settings.PercentKeepAspectRatio ? SizeCalculator.AspectOf(frame.Size) : null);
+        return true;
+    }
+
+    /// <summary>
+    /// Liegt der Rahmen deutlich in mindestens zwei Bereichen eines geteilten Monitors (je mindestens 10 % der Bereichsbreite)?
+    /// Ein knapp über die Teilung ragendes Fenster zählt nicht.
+    /// </summary>
+    internal static bool CrossesSplit(Rectangle frame, IReadOnlyList<Rectangle> areaWorks)
+    {
+        if (areaWorks.Count < 2) return false;
+        int count = 0;
+        foreach (var work in areaWorks)
+        {
+            int overlap = Math.Min(frame.Right, work.Right) - Math.Max(frame.Left, work.Left);
+            if (overlap >= work.Width * 0.1) count++;
+        }
+        return count >= 2;
     }
 
     /// <summary>
