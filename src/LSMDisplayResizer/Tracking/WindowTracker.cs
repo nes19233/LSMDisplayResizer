@@ -723,7 +723,11 @@ internal sealed class WindowTracker : IDisposable
         bool restoredElsewhere = trigger == Trigger.Location && !Frozen &&
                                  _windows.TryGetValue(hwnd, out var before) && before is { WasMaxOrMin: true, HasNormalFrame: true } &&
                                  !string.Equals(before.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
-        if (IsFullHeight(snap, monitor) && !restoredElsewhere)
+        // Vom Benutzer aus dem Vollbild geholt: Bekommt das Fenster dabei (fast) die Größe des Bildschirms, ist das kein
+        // Andocken, sondern eine unbrauchbare Wiederherstellungsgröße – siehe RestoreFreeSize.
+        bool restoredFromMax = trigger == Trigger.Location && !Frozen && _windows.TryGetValue(hwnd, out var maxBefore) &&
+                               maxBefore is { WasMaxOrMin: true, Last.Maximized: true } && DateTime.UtcNow >= maxBefore.SuppressUntil;
+        if (IsFullHeight(snap, monitor) && !restoredElsewhere && !restoredFromMax)
         {
             HandleSkipped(hwnd, SkipReason.FullHeight, snap, trigger);
             return;
@@ -781,8 +785,16 @@ internal sealed class WindowTracker : IDisposable
         if (!monitorChanged || trigger is Trigger.Snapshot or Trigger.Shown or Trigger.Foreground)
         {
             bool restored = !tw.HasNormalFrame || tw.WasMaxOrMin;
+            var freeBefore = HasFreeFrame(tw) ? MonitorChange.Of(tw) : (MonitorChange?)null;
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
+
+            if (restoredFromMax && _settings.Enabled &&
+                IsArrangedSize(snap.FrameRect.Size, monitor.WorkArea, physical.WorkArea, null) &&
+                RestoreFreeSize(snap, physical, tw, freeBefore))
+            {
+                return;
+            }
 
             // Wiederhergestellt (oder zum ersten Mal normal gesehen) und größer als der Bildschirm – typisch für ein Fenster
             // mit der Größe eines anderen Monitors: mit gleicher Form einpassen statt über den Rand ragen zu lassen.
@@ -1082,6 +1094,10 @@ internal sealed class WindowTracker : IDisposable
     {
         if (tw.Identity.Length == 0 || tw.ReopenScheduled || tw.ReopenAttempts >= MaxReopenAttempts) return;
         tw.ReopenScheduled = true;
+        // Beim Start der App vorgefunden: nur prüfen, wenn das Programm gerade erst gestartet ist (Autostart nach dem
+        // Anmelden). Startet die App mitten in der Arbeit neu (Update), sind die Fenster so, wie der Benutzer sie will –
+        // sonst würde z. B. ein eben verkleinertes Chrome wieder maximiert.
+        if (tw.FirstSeen == DateTime.MinValue && !ProcessStartedRecently(hwnd)) return;
         RemoveDeadWindows(); // gerade geschlossene Fenster sofort übernehmen, nicht erst beim nächsten Aufräumen
         if (!_closed.Remove(tw.Identity, out var closed))
         {
@@ -1232,6 +1248,25 @@ internal sealed class WindowTracker : IDisposable
             if (overlap >= work.Width * 0.1) count++;
         }
         return count >= 2;
+    }
+
+    /// <summary>Wie lange nach seinem Start ein beim Start der App vorgefundenes Programm noch als „neu geöffnet“ gilt.</summary>
+    private static readonly TimeSpan StartupReopenAge = TimeSpan.FromMinutes(5);
+
+    /// <summary>Ist das Programm des Fensters erst vor Kurzem gestartet? Unbekannt (kein Zugriff) = nein.</summary>
+    private static bool ProcessStartedRecently(IntPtr hwnd)
+    {
+        try
+        {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0) return false;
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            return DateTime.Now - process.StartTime < StartupReopenAge;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -1684,17 +1719,20 @@ internal sealed class WindowTracker : IDisposable
     /// </summary>
     private bool MaximizeOn(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, MonitorDescriptor target, string context)
     {
-        double? normalAspect = tw.HasNormalFrame && _settings.PercentKeepAspectRatio ? tw.IntendedAspect : null;
+        // Nur eine wirklich freie Größe taugt als Wiederherstellungsgröße – sonst bliebe das Fenster beim Verkleinern so groß
+        // wie der Bildschirm (siehe HasFreeFrame).
+        bool free = HasFreeFrame(tw);
+        double? normalAspect = free && _settings.PercentKeepAspectRatio ? tw.IntendedAspect : null;
         // Wiederherstellungsgröße auf den Bereich beziehen, in dem das Fenster liegt (nicht auf den ganzen breiten Monitor –
         // sonst würde ein 60-%-Fenster vom Laptop beim Verkleinern 60 % von 3440 Pixeln).
         var area = target;
-        if (tw.HasNormalFrame && !target.IsPart && tw.WorkArea.Width > 0)
+        if (free && !target.IsPart && tw.WorkArea.Width > 0)
         {
             double relX = (tw.Frame.Left + tw.Frame.Width / 2.0 - tw.WorkArea.Left) / tw.WorkArea.Width;
             var center = new Point(target.WorkArea.Left + (int)(relX * target.WorkArea.Width), target.WorkArea.Top);
             area = MonitorSplit.AreaFor(target, tw.WholeWide, center, SplitFor(target));
         }
-        Rectangle normal = tw.HasNormalFrame
+        Rectangle normal = free
             ? SizeCalculator.Percent(tw.WorkArea, tw.Frame, area.WorkArea, tw.Frame, keepCurrentPosition: false,
                 _settings.PercentHeightScaling / 100.0, tw.Scale, area.Scale, _settings.PercentKeepAspectRatio, normalAspect)
             : DefaultFreeFrame(area.WorkArea);
@@ -1945,6 +1983,7 @@ internal sealed class WindowTracker : IDisposable
             return false;
         }
 
+        bool free = HasFreeFrame(tw);
         var previous = MonitorChange.Of(tw);
         tw.ClearDock();
         // Bezugsbereich: der Bereich unter dem Mauszeiger – oder der ganze Monitor, wenn sich die freie Größe auf einen ganzen
@@ -1953,7 +1992,9 @@ internal sealed class WindowTracker : IDisposable
         var point = hasCursor && physical.Bounds.Contains(cursor.X, cursor.Y)
             ? new Point(cursor.X, cursor.Y)
             : new Point(snap.FrameRect.Left + snap.FrameRect.Width / 2, snap.FrameRect.Top + snap.FrameRect.Height / 2);
-        var target = MonitorSplit.AreaFor(physical, previous.WholeWide, point, SplitFor(physical));
+        var target = MonitorSplit.AreaFor(physical, free && previous.WholeWide, point, SplitFor(physical));
+        // Gemerkt ist nur eine Bildschirmgröße (z. B. mit der angedockten Größe aufgegangen): übliche freie Größe.
+        if (!free) previous = new MonitorChange(target.DisplayName, target.WorkArea, DefaultFreeFrame(target.WorkArea), target.Scale);
         if (TargetFrame(snap, previous, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
 
         // Das Fenster bleibt, wo der Benutzer es losgelassen hat: Mauszeiger an derselben relativen Stelle der Titelleiste
@@ -2022,10 +2063,7 @@ internal sealed class WindowTracker : IDisposable
         return new MonitorChange(area.DisplayName, area.WorkArea, DefaultFreeFrame(area.WorkArea), area.Scale);
 
         // Gemerkte freie Größe – eine wegen eines niedrigen Bildschirms gekürzte zählt (das Verhältnis ist gemerkt).
-        static MonitorChange? FreeSize(TrackedWindow tw) =>
-            tw.HasNormalFrame && (tw.Aspect != null || !IsArrangedSize(tw.Frame.Size, tw.WorkArea, tw.WorkArea, null))
-                ? MonitorChange.Of(tw)
-                : null;
+        static MonitorChange? FreeSize(TrackedWindow tw) => HasFreeFrame(tw) ? MonitorChange.Of(tw) : null;
     }
 
     /// <summary>
@@ -2039,6 +2077,47 @@ internal sealed class WindowTracker : IDisposable
         static bool FullHeight(Size s, Rectangle w) => w.Height > 0 && s.Height >= w.Height - Math.Max(8, w.Height / 100);
         if (Fills(size, areaWork) || Fills(size, monitorWork) || FullHeight(size, areaWork) || FullHeight(size, monitorWork)) return true;
         return arrangedSource is { } a && Math.Abs(size.Width - a.Width) <= 8 && Math.Abs(size.Height - a.Height) <= 8;
+    }
+
+    /// <summary>
+    /// Ist die gemerkte normale Größe wirklich frei? Nicht, wenn sie (fast) den ganzen Arbeitsbereich füllt oder dessen volle
+    /// Höhe hat – z. B. weil ein von der App angedocktes Programm (Chrome) mit der Größe des Bereichs als normales Fenster
+    /// wieder aufging. Eine solche Größe als Wiederherstellungs- oder Ausgangsgröße zu nehmen, ließe das Fenster beim
+    /// Verkleinern, Herausziehen oder Herausziehen eines Tabs so groß wie den Bildschirm. Eine wegen eines niedrigen
+    /// Bildschirms gekürzte Größe (<see cref="TrackedWindow.Aspect"/>) hat die volle Höhe – dort zählt nur die Breite.
+    /// </summary>
+    private static bool HasFreeFrame(TrackedWindow tw) =>
+        tw.HasNormalFrame && IsFreeSize(tw.Frame.Size, tw.WorkArea, cutToHeight: tw.Aspect != null);
+
+    /// <summary>Siehe <see cref="HasFreeFrame"/>.</summary>
+    internal static bool IsFreeSize(Size size, Rectangle work, bool cutToHeight) =>
+        cutToHeight ? !NearlyFills(new Rectangle(Point.Empty, size), work) : !IsArrangedSize(size, work, work, null);
+
+    /// <summary>
+    /// Vom Benutzer aus dem Vollbild geholt, aber Windows hat eine Wiederherstellungsgröße (fast) wie der Bildschirm
+    /// gesetzt: Das Fenster bekommt die letzte freie Größe, umgerechnet auf den Bereich unter seiner Mitte, sonst eine übliche
+    /// Fenstergröße. Rückgabe: erledigt.
+    /// </summary>
+    private bool RestoreFreeSize(WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, MonitorChange? free)
+    {
+        var f = snap.FrameRect;
+        var target = MonitorSplit.AreaFor(physical, free?.WholeWide ?? false,
+            new Point(f.Left + f.Width / 2, f.Top + f.Height / 2), SplitFor(physical));
+        Rectangle frame;
+        string how;
+        double? aspect = null;
+        if (free is { } previous && TargetFrame(snap, previous, target, keepPosition: false) is (Rectangle t, string h, var a))
+        {
+            (frame, how, aspect) = (t, h + ", letzte freie Größe", a);
+        }
+        else
+        {
+            frame = DefaultFreeFrame(target.WorkArea);
+            how = "übliche Fenstergröße 16:10 (keine freie Größe gemerkt)";
+        }
+        if (IsNear(frame, f)) return false;
+        Apply(snap, frame, $"aus dem Vollbild geholt auf {target.DisplayName}", how, target, tw, aspect);
+        return true;
     }
 
     /// <summary>Seitenverhältnis einer freien Größe ohne gemerkten Wert (16:10, übliche Fensterform).</summary>

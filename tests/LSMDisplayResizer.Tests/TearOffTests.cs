@@ -54,6 +54,15 @@ public class TearOffTests
         Assert.InRange(SizeCalculator.AspectOf(frame.Size), 1.59, 1.61);
     }
 
+    [Theory]
+    [InlineData(1920, 1032, false, false)] // Chrome mit der Größe des Bildschirms gemerkt: keine freie Größe
+    [InlineData(1920, 1032, true, false)]  // dto., als „gekürzt“ gemerkt (Bereichsform des Dell): trotzdem nicht frei
+    [InlineData(1283, 1032, true, true)]   // auf Full HD gekürzt, aber nur 2/3 breit: frei
+    [InlineData(1283, 1032, false, false)] // volle Höhe ohne Kürzung: wie angedockt
+    [InlineData(1461, 857, false, true)]   // normales freies Fenster
+    public void FreeSize_IgnoresScreenSizedFrames(int w, int h, bool cut, bool expected) =>
+        Assert.Equal(expected, WindowTracker.IsFreeSize(new Size(w, h), new Rectangle(0, 0, 1920, 1032), cut));
+
     [Fact]
     public void ScaledCutWindow_KeepsShape()
     {
