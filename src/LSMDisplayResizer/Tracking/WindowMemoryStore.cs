@@ -15,9 +15,10 @@ internal sealed record StoredRect(int X, int Y, int Width, int Height)
 
 /// <summary>
 /// Gemerkter Monitor eines Fensters in einer Monitorkonstellation, bei angedockten Fenstern samt Bereich
-/// (fehlt in Dateien älterer Versionen → null).
+/// (fehlt in Dateien älterer Versionen → null). <c>UserFree</c>: frei, weil der Benutzer es so wollte (fehlt in älteren
+/// Dateien → false).
 /// </summary>
-internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? Dock = null);
+internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false);
 
 /// <summary>
 /// Letzter normaler Zustand der Fenster eines Programms (Schlüssel: Programm und Fensterklasse, z. B.

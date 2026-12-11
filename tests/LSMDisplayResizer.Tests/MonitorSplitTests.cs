@@ -236,6 +236,12 @@ public class SplitSettingsTests
             Assert.Equal(DockZone.Full, reloaded.Layouts!["S:DEL:BLS34Z3"].Dock);
             Assert.Equal("S:DEL:BLS34Z3#2", reloaded.Last!.MonitorId);
             Assert.Equal(DockZone.Full, reloaded.Last.Dock);
+            Assert.False(reloaded.Layouts["S:DEL:BLS34Z3"].UserFree); // ältere Datei: nicht bewusst frei
+
+            // „Vom Benutzer frei gestellt“ übersteht Speichern und Laden.
+            entry = reloaded with { Layouts = new() { ["S:IVM:1|S:IVM:2"] = new StoredLayout("S:IVM:2", false, null, UserFree: true) } };
+            Assert.True(store.Save([entry], now));
+            Assert.True(store.Load(now)[0].Layouts!["S:IVM:1|S:IVM:2"].UserFree);
         }
         finally
         {

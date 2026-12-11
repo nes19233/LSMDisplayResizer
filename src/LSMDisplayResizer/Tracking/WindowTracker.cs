@@ -132,6 +132,13 @@ internal sealed class WindowTracker : IDisposable
         /// </summary>
         public MonitorChange? TearOff;
 
+        /// <summary>
+        /// Der Benutzer hat das Fenster selbst frei gestellt: aus einer Anordnung gelöst (Wiederherstellen, Win+Pfeil nach
+        /// unten, aus dem angedockten Bereich gezogen) oder am Rand auf eine Größe gezogen. Gilt, bis es wieder angeordnet
+        /// wird (siehe <see cref="LayoutEntry.UserFree"/>).
+        /// </summary>
+        public bool FreeByUser;
+
         /// <summary>Prüfung „neu geöffnet“ ist eingeplant oder erledigt (siehe <see cref="ScheduleReopenCheck"/>).</summary>
         public bool ReopenScheduled;
 
@@ -232,7 +239,10 @@ internal sealed class WindowTracker : IDisposable
     /// <param name="MonitorId">Monitor, auf dem das Fenster lag.</param>
     /// <param name="Maximized">Fenster war maximiert.</param>
     /// <param name="Dock">Fenster war angedockt, in diesem Bereich von <paramref name="MonitorId"/>.</param>
-    private readonly record struct LayoutEntry(string MonitorId, bool Maximized, DockZone? Dock = null)
+    /// <param name="UserFree">Frei, weil der Benutzer es so wollte (siehe <see cref="TrackedWindow.FreeByUser"/>) – nicht nur,
+    /// weil das Programm so aufging oder die App es umgerechnet hat. Nur dann gilt „in dieser Konstellation frei“ mehr als
+    /// die Anordnung beim Schließen (siehe <see cref="TryReopenArranged"/>).</param>
+    private readonly record struct LayoutEntry(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false)
     {
         /// <summary>Maximiert oder angedockt – Windows bzw. die App ordnen das Fenster, nicht der Benutzer frei.</summary>
         public bool IsArranged => Maximized || Dock != null;
@@ -290,9 +300,9 @@ internal sealed class WindowTracker : IDisposable
             return layouts;
         }
 
-        private static StoredLayout ToStoredLayout(LayoutEntry e) => new(e.MonitorId, e.Maximized, e.Dock);
+        private static StoredLayout ToStoredLayout(LayoutEntry e) => new(e.MonitorId, e.Maximized, e.Dock, e.UserFree);
 
-        private static LayoutEntry FromStoredLayout(StoredLayout s) => new(s.MonitorId, s.Maximized, s.Dock);
+        private static LayoutEntry FromStoredLayout(StoredLayout s) => new(s.MonitorId, s.Maximized, s.Dock, s.UserFree);
     }
 
     /// <summary>Höchstzahl gemerkter Monitorkonstellationen je Fenster (die am längsten nicht benutzten fallen heraus).</summary>
@@ -739,10 +749,19 @@ internal sealed class WindowTracker : IDisposable
         // SettleAfterDisplayChange passt anschließend alle Fenster an. Ebenso, solange nur eine Ersatzanzeige aktiv ist.
         if (Frozen) return;
 
+        // Vom Benutzer aus einer Anordnung gelöst (Wiederherstellen, Win+Pfeil nach unten): frei ist hier gewollt. Nicht kurz
+        // nach dem Öffnen (das Programm selbst) und nicht nach einer eigenen Änderung der App.
+        if (trigger is Trigger.Location or Trigger.Drag && tw.Last is { IsArranged: true } && now >= tw.SuppressUntil &&
+            now - tw.FirstSeen >= NewWindowGrace)
+        {
+            tw.FreeByUser = true;
+        }
+
         // Größe mit der Maus am Rand geändert (eine Kante blieb stehen): Das ist die Größe, die der Benutzer will – übernehmen,
         // nie umrechnen (auch nicht, wenn das Fenster vorher angedockt war oder von einem anderen Monitor kam).
         if (trigger == Trigger.Drag && IsResize(tw.DragStartFrame, snap.FrameRect))
         {
+            tw.FreeByUser = true;
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
             return;
@@ -1792,9 +1811,13 @@ internal sealed class WindowTracker : IDisposable
             DockInto(hwnd, snap, tw, area, zone, context + ", gemerkte Anordnung dieser Konstellation");
             return true;
         }
-        if (known is { IsArranged: false }) return false; // in dieser Konstellation zuletzt frei → normale Logik
+        // In dieser Konstellation vom Benutzer frei gestellt → normale Logik. War es dort nur frei, weil das Programm so
+        // aufging oder die App es umgerechnet hat, gilt die Anordnung beim Schließen – sonst bliebe ein zuletzt (fast)
+        // maximiertes Fenster für immer frei, sobald es einmal frei aufgegangen ist.
+        if (known is { IsArranged: false, UserFree: true }) return false;
 
-        // Unbekannte Konstellation: wie nach einem Monitorwechsel von der Anordnung beim Schließen aus.
+        // Unbekannte Konstellation (oder dort nicht bewusst frei): wie nach einem Monitorwechsel von der Anordnung beim
+        // Schließen aus.
         if (closed.Last is not { IsArranged: true } last) return false;
         // Maximiert geschlossen: Das Programm maximiert sich selbst – nur auf einem geteilten breiten Monitor in einen Bereich.
         if (last.Maximized && FindMonitor(last.MonitorId) is not { IsPart: true } && MaximizedTargetArea(tw, last, physical) == null)
@@ -1915,6 +1938,7 @@ internal sealed class WindowTracker : IDisposable
             }
             if (IsNear(snap.FrameRect, dragStart, 4)) return false; // nur angeklickt
         }
+        tw.FreeByUser = true; // aus dem angedockten Bereich gezogen
         if (!tw.HasNormalFrame || !_settings.Enabled)
         {
             tw.ClearDock();
@@ -2108,10 +2132,15 @@ internal sealed class WindowTracker : IDisposable
     private void RememberLayout(TrackedWindow tw, MonitorDescriptor monitor, bool maximized, DockZone? dock = null, bool own = false)
     {
         if (Frozen && !own) return;
-        var entry = new LayoutEntry(monitor.Key, maximized, dock);
+        bool arranged = maximized || dock != null;
+        if (arranged) tw.FreeByUser = false;
+        string key = CurrentConfigKey();
+        // Frei: vom Benutzer gewollt, wenn er es gerade so gestellt hat oder es in dieser Konstellation schon bewusst frei war.
+        bool userFree = !arranged && (tw.FreeByUser ||
+                                      (tw.Layouts.TryGetValue(key, out var before) && before is { IsArranged: false, UserFree: true }));
+        var entry = new LayoutEntry(monitor.Key, maximized, dock, userFree);
         tw.Last = entry;
         if (!_settings.RestoreLayoutPerConfiguration || Frozen) return;
-        string key = CurrentConfigKey();
         // Nur merken, wenn der Monitor zur ermittelten Konstellation gehört (Schutz vor Momentaufnahmen mitten im Umbau).
         if (!key.Split('|').Contains(monitor.Whole.Key, StringComparer.OrdinalIgnoreCase)) return;
         // Neu einfügen = ans Ende (zuletzt benutzt); nur die jüngsten Konstellationen behalten.
