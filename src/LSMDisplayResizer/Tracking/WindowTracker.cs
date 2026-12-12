@@ -1129,9 +1129,15 @@ internal sealed class WindowTracker : IDisposable
             var reason = WindowInspector.Check(hwnd, _excluded, out var snap);
             if (closed == null)
             {
-                if (snap == null || reason != SkipReason.None || _monitors.FromWindow(hwnd) is not { } screen ||
-                    WindowInspector.IsFullScreen(snap, screen.Bounds) || IsFullHeight(snap, screen))
+                if (snap == null || _monitors.FromWindow(hwnd) is not { } screen || WindowInspector.IsFullScreen(snap, screen.Bounds))
                     return;
+                // Ohne Gedächtnis maximiert über einen ganzen geteilten Monitor aufgegangen: in den Bereich.
+                if (reason == SkipReason.Maximized)
+                {
+                    MaximizedOpenIntoArea(hwnd, snap, screen, tw, "neu geöffnet, maximiert aufgegangen");
+                    return;
+                }
+                if (reason != SkipReason.None || IsFullHeight(snap, screen)) return;
                 FitAcrossSplit(hwnd, snap, screen, tw, null);
                 return;
             }
@@ -1854,6 +1860,16 @@ internal sealed class WindowTracker : IDisposable
         // maximiertes Fenster für immer frei, sobald es einmal frei aufgegangen ist.
         if (known is { IsArranged: false, UserFree: true }) return false;
 
+        // Programm maximiert sich beim Öffnen selbst (z. B. Outlook), zuletzt war es aber frei oder auf einem anderen
+        // Monitor: Auf einem geteilten breiten Monitor nie über beide Bereiche – in den Bereich, in dem es zuletzt auf
+        // diesem Monitor war bzw. nach der Lage seiner freien Größe. (Über den ganzen Monitor nur, wenn es dort in dieser
+        // Konstellation zuletzt so maximiert war – siehe oben.)
+        if (maximizedNow && closed.Last is not { IsArranged: true })
+        {
+            tw.UseNormalFrom(closed);
+            return MaximizedOpenIntoArea(hwnd, snap, physical, tw, context + ", maximiert aufgegangen");
+        }
+
         // Unbekannte Konstellation (oder dort nicht bewusst frei): wie nach einem Monitorwechsel von der Anordnung beim
         // Schließen aus.
         if (closed.Last is not { IsArranged: true } last) return false;
@@ -1905,6 +1921,22 @@ internal sealed class WindowTracker : IDisposable
     }
 
     /// <summary>
+    /// Neu geöffnetes Fenster ist über einen ganzen geteilten breiten Monitor maximiert aufgegangen (das Programm maximiert
+    /// sich selbst): den Bereich ausfüllen (siehe <see cref="AreaFromHistory"/>). Rückgabe: erledigt (false, wenn der Monitor
+    /// nicht geteilt ist).
+    /// </summary>
+    private bool MaximizedOpenIntoArea(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, string context)
+    {
+        if (!_settings.Enabled || Frozen) return false;
+        var parts = MonitorSplit.Parts(physical, SplitFor(physical));
+        if (parts.Count == 0) return false;
+        if (!tw.HasNormalFrame && WindowInspector.GetNormalFrame(hwnd) is { } normal && _monitors.FromRect(normal) is { } home)
+            tw.Record(Reference(home, normal), normal);
+        DockInto(hwnd, snap, tw, AreaFromHistory(tw, physical, parts), DockZone.Full, context);
+        return true;
+    }
+
+    /// <summary>
     /// Bereich für ein Fenster, das auf einem anderen Monitor maximiert war und jetzt auf dem geteilten Monitor
     /// <paramref name="physical"/> liegt; null, wenn <paramref name="physical"/> nicht geteilt ist oder das Fenster dort schon
     /// maximiert war. Bevorzugt der Bereich, in dem es zuletzt auf diesem Monitor war, sonst nach der Lage seiner freien Größe.
@@ -1915,7 +1947,15 @@ internal sealed class WindowTracker : IDisposable
         if (parts.Count == 0) return null;
         string lastPhysical = FindMonitor(last.MonitorId)?.Whole.Key ?? last.MonitorId;
         if (string.Equals(lastPhysical, physical.Key, StringComparison.OrdinalIgnoreCase)) return null;
+        return AreaFromHistory(tw, physical, parts);
+    }
 
+    /// <summary>
+    /// Bereich des geteilten Monitors <paramref name="physical"/> für ein Fenster: der, in dem es zuletzt auf diesem Monitor
+    /// war, sonst nach der Lage seiner freien Größe.
+    /// </summary>
+    private MonitorDescriptor AreaFromHistory(TrackedWindow tw, MonitorDescriptor physical, IReadOnlyList<MonitorDescriptor> parts)
+    {
         // Zuletzt benutzte Konstellationen zuerst.
         foreach (var entry in tw.Layouts.Values.Reverse())
         {
