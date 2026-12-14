@@ -721,6 +721,13 @@ internal sealed class WindowTracker : IDisposable
             if (!Frozen && _settings.Enabled && DateTime.UtcNow >= known.SuppressUntil && known.Dock is { } zone &&
                 !string.Equals(FindMonitor(known.DockMonitorId)?.Whole.Key, physical.Key, StringComparison.OrdinalIgnoreCase))
             {
+                // Monitor des Andockens nicht mehr angeschlossen (Windows verschiebt manche Fenster erst nach dem Umbau, z. B.
+                // beim Entsperren): wie nach einer Anzeigeänderung auf den entsprechenden Platz.
+                if (FindMonitor(known.DockMonitorId) == null && known.Last is { Dock: not null } &&
+                    TryMapArrangement(hwnd, snap, physical, known, out _))
+                {
+                    return;
+                }
                 var center = new Point(snap.FrameRect.Left + snap.FrameRect.Width / 2, snap.FrameRect.Top + snap.FrameRect.Height / 2);
                 var area = MonitorSplit.AreaFor(physical, wholeWide: false, center, SplitFor(physical));
                 if (zone.IsFull && !area.IsPart) MaximizeOn(hwnd, snap, known, area, "angedockt auf einen anderen Monitor verschoben");
@@ -1103,6 +1110,46 @@ internal sealed class WindowTracker : IDisposable
     }
 
     /// <summary>
+    /// Beim Start der App (z. B. nach einem Update) schon offenes Fenster: nichts verändern, aber das Gedächtnis des Programms
+    /// übernehmen – die gemerkten Anordnungen je Konstellation und, liegt es genau so wie von der App angedockt (in einem
+    /// Bereich eines geteilten Monitors oder wie in dieser Konstellation gemerkt), den angedockten Zustand samt freier Größe.
+    /// Sonst wäre ein angedocktes Fenster nach jedem Neustart der App nur noch ein freies Fenster in Bereichsgröße, und beim
+    /// nächsten Monitorwechsel ginge die Anordnung verloren.
+    /// </summary>
+    private void AdoptRunning(IntPtr hwnd, TrackedWindow tw)
+    {
+        _closed.TryGetValue(tw.Identity, out var closed);
+        if (closed != null)
+            foreach (var (config, layout) in closed.Layouts) tw.Layouts.TryAdd(config, layout);
+
+        if (tw.AppDocked || !_settings.Enabled || WindowInspector.Check(hwnd, _excluded, out var snap) != SkipReason.None ||
+            snap == null || _monitors.FromWindow(hwnd) is not { } physical || WindowInspector.IsFullScreen(snap, physical.Bounds))
+        {
+            return;
+        }
+        var frame = snap.FrameRect;
+        MonitorDescriptor? area = null;
+        var zone = DockZone.Full;
+        if (closed != null && closed.Layouts.TryGetValue(CurrentConfigKey(), out var known) && known.Dock is { } knownZone &&
+            FindMonitor(known.MonitorId) is { } knownArea && IsNear(frame, knownZone.On(knownArea.WorkArea), 16))
+        {
+            (area, zone) = (knownArea, knownZone);
+        }
+        else
+        {
+            area = MonitorSplit.Parts(physical, SplitFor(physical)).FirstOrDefault(p => FillsArea(frame, p.WorkArea));
+        }
+        if (area == null) return;
+
+        // Freie Größe von vorher als Ausgangsbasis (Herausziehen, Monitorwechsel) – die Bereichsgröße ist keine.
+        if (closed != null && closed.Frame.Width > 0 && IsFreeSize(closed.Frame.Size, closed.WorkArea, cutToHeight: closed.Aspect != null))
+            tw.UseNormalFrom(closed);
+        tw.SetDock(area, zone, frame, appDocked: true);
+        RememberLayout(tw, area, maximized: false, zone);
+        Log.Info($"{snap.Describe()}: beim Start angedockt vorgefunden auf {area.DisplayName} ({zone})");
+    }
+
+    /// <summary>
     /// Neues Fenster eines Programms, dessen Fenster zuvor geschlossen wurde: nach der Schonfrist prüfen, ob es mit der
     /// alten Größe auf einem anderen Monitor geöffnet wurde (siehe <see cref="CheckReopened"/>).
     /// </summary>
@@ -1113,7 +1160,11 @@ internal sealed class WindowTracker : IDisposable
         // Beim Start der App vorgefunden: nur prüfen, wenn das Programm gerade erst gestartet ist (Autostart nach dem
         // Anmelden). Startet die App mitten in der Arbeit neu (Update), sind die Fenster so, wie der Benutzer sie will –
         // sonst würde z. B. ein eben verkleinertes Chrome wieder maximiert.
-        if (tw.FirstSeen == DateTime.MinValue && !ProcessStartedRecently(hwnd)) return;
+        if (tw.FirstSeen == DateTime.MinValue && !ProcessStartedRecently(hwnd))
+        {
+            AdoptRunning(hwnd, tw);
+            return;
+        }
         RemoveDeadWindows(); // gerade geschlossene Fenster sofort übernehmen, nicht erst beim nächsten Aufräumen
         if (!_closed.Remove(tw.Identity, out var closed))
         {
@@ -1809,7 +1860,8 @@ internal sealed class WindowTracker : IDisposable
             // Bereich mit derselben Nummer (links/rechts).
             var parts = MonitorSplit.Parts(physical, SplitFor(physical));
             int index = MonitorSplit.PartIndex(last.MonitorId);
-            target = index >= 1 && index <= parts.Count ? parts[index - 1] : MonitorSplit.ForZone(physical, snap.FrameRect, SplitFor(physical));
+            target = index >= 1 && index <= parts.Count ? parts[index - 1]
+                : SameSideMonitor(index) ?? MonitorSplit.ForZone(physical, snap.FrameRect, SplitFor(physical));
         }
 
         // Füllte den Bereich ganz aus und landet auf einem ganzen Monitor (z. B. Bild-neben-Bild eingeschaltet): maximieren.
@@ -1823,6 +1875,38 @@ internal sealed class WindowTracker : IDisposable
 
         changed = DockInto(hwnd, snap, tw, target, zone, "war angedockt");
         return true;
+    }
+
+    /// <summary>
+    /// Bereich <paramref name="index"/> (1 = links) eines nicht angeschlossenen geteilten Monitors, jetzt mehrere ungeteilte
+    /// Monitore nebeneinander: der Monitor auf derselben Seite – links der linke, rechts der rechte. Windows legt die
+    /// Fenster beim Wechsel meist alle auf den Hauptmonitor; die Seite ist das, was der Benutzer erwartet.
+    /// null = keine solche Konstellation.
+    /// </summary>
+    private MonitorDescriptor? SameSideMonitor(int index)
+    {
+        if (index < 1) return null;
+        var screens = _monitors.GetAll().Where(m => !m.IsPlaceholder).ToList();
+        if (screens.Count < 2 || screens.Any(m => MonitorSplit.Parts(m, SplitFor(m)).Count > 0)) return null;
+        return SideOf(screens.Select(m => m.Bounds).ToList(), index) is { } i ? screens[i] : null;
+    }
+
+    /// <summary>
+    /// Index des Bildschirms auf der Seite des Bereichs <paramref name="part"/> (1 = links, sonst rechts): der linke bzw.
+    /// rechte. null, wenn die Bildschirme nicht nebeneinander liegen (z. B. übereinander).
+    /// </summary>
+    internal static int? SideOf(IReadOnlyList<Rectangle> screens, int part)
+    {
+        if (screens.Count < 2 || part < 1) return null;
+        int left = 0, right = 0;
+        for (int i = 1; i < screens.Count; i++)
+        {
+            if (screens[i].Left < screens[left].Left) left = i;
+            if (screens[i].Right > screens[right].Right) right = i;
+        }
+        // Übereinander statt nebeneinander: keine linke/rechte Seite.
+        if (screens[right].Left < screens[left].Right) return null;
+        return part == 1 ? left : right;
     }
 
     /// <summary>
