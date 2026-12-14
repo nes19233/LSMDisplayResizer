@@ -123,6 +123,16 @@ internal sealed class WindowTracker : IDisposable
         /// <summary>Rahmen beim Beginn des Ziehens, wenn das Fenster da angedockt war.</summary>
         public Rectangle? DockedAtDragStart;
 
+        /// <summary>
+        /// Beim Beginn des Ziehens ein normales Fenster, aber praktisch so groß wie der Bereich bzw. Monitor – z. B. ein
+        /// Programm, das mit seiner angedockten Größe aufging. Für den Benutzer ist es angedockt; Herausziehen gibt ihm eine
+        /// freie Größe wie bei einem angedockten Fenster (siehe <see cref="UndockByDrag"/>).
+        /// </summary>
+        public bool DragFromQuasiDock;
+
+        /// <summary>Größe, die der Benutzer zuletzt selbst am Rand gezogen hat – so ein Fenster ist nie „quasi angedockt“.</summary>
+        public Size? UserSize;
+
         /// <summary>Rahmen beim Beginn des Ziehens/der Größenänderung mit der Maus.</summary>
         public Rectangle DragStartFrame;
 
@@ -607,11 +617,16 @@ internal sealed class WindowTracker : IDisposable
         tw.ReopenScheduled = true;
         if (_reopenChecks.Remove(hwnd, out var pendingCheck) && pendingCheck.Closed is { } pendingClosed)
             _closed.TryAdd(tw.Identity, pendingClosed);
-        bool docked = reason == SkipReason.Arranged || (reason == SkipReason.None && tw.AppDocked);
+        var startArea = Reference(physical, snap.FrameRect);
+        bool quasiDocked = reason == SkipReason.None && !tw.AppDocked && tearOff == null && _settings.Enabled &&
+                           tw.UserSize != snap.FrameRect.Size &&
+                           (FillsArea(snap.FrameRect, startArea.WorkArea) || FillsArea(snap.FrameRect, physical.WorkArea));
+        tw.DragFromQuasiDock = quasiDocked;
+        bool docked = reason == SkipReason.Arranged || (reason == SkipReason.None && tw.AppDocked) || quasiDocked;
         tw.DockedAtDragStart = docked ? snap.FrameRect : null;
         tw.DragStartFrame = snap.FrameRect;
         bool normal = reason == SkipReason.None && !docked && tearOff == null && !IsFullHeight(snap, physical);
-        tw.Record(Reference(physical, snap.FrameRect), normal ? snap.FrameRect : null);
+        tw.Record(startArea, normal ? snap.FrameRect : null);
         tw.InMoveSize = true;
     }
 
@@ -766,6 +781,7 @@ internal sealed class WindowTracker : IDisposable
         if (trigger == Trigger.Drag && IsResize(tw.DragStartFrame, snap.FrameRect))
         {
             tw.FreeByUser = true;
+            tw.UserSize = snap.FrameRect.Size;
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
             return;
@@ -1828,7 +1844,7 @@ internal sealed class WindowTracker : IDisposable
         double scaleRatio = closed.Scale > 0 ? physical.Scale / closed.Scale : 1.0;
         bool plausible = maximizedNow || WindowInspector.SpansFullHeight(snap.FrameRect, physical.WorkArea) ||
                          SizeMatches(snap.FrameRect.Size, closed.Frame.Size, scaleRatio, physical.WorkArea.Size) ||
-                         ReopenedLikeArranged(snap.FrameRect, physical.WorkArea, closed, scaleRatio);
+                         ReopenedLikeArranged(snap.FrameRect, physical, closed, scaleRatio);
         if (!plausible)
         {
             if (closed.Last is { IsArranged: true })
@@ -1888,23 +1904,66 @@ internal sealed class WindowTracker : IDisposable
     /// die angedockte Größe als normales Fenster wieder her und verkleinern sie auf einem kleineren Bildschirm auf (fast)
     /// den Arbeitsbereich – Chrome z. B. rechnet in logischen Einheiten und lässt etwas Rand.
     /// </summary>
-    private bool ReopenedLikeArranged(Rectangle frame, Rectangle work, ClosedWindow closed, double scaleRatio)
+    private bool ReopenedLikeArranged(Rectangle frame, MonitorDescriptor physical, ClosedWindow closed, double scaleRatio)
     {
         if (closed.Last is not { IsArranged: true } last) return false;
-        // Gefüllt geschlossen (maximiert oder Bereich ausgefüllt) und füllt jetzt fast den ganzen Arbeitsbereich.
-        if ((last.Maximized || last.Dock is { IsFull: true }) && NearlyFills(frame, work)) return true;
-        // Angedockte Größe wiederhergestellt (bekannt, wenn der Bereich der des letzten freien Zustands war).
-        if (last.Dock is { } zone && string.Equals(last.MonitorId, closed.MonitorId, StringComparison.OrdinalIgnoreCase) &&
-            closed.WorkArea.Width > 0)
-        {
-            return SizeMatches(frame.Size, zone.On(closed.WorkArea).Size, scaleRatio, work.Size);
-        }
-        return false;
+        var work = physical.WorkArea;
+        // Auf einem geteilten Monitor zählt der Bereich, in dem das Fenster liegt – ein ausgefüllter Bereich füllt nur die
+        // Hälfte des ganzen Monitors.
+        var areaWork = Reference(physical, frame).WorkArea;
+        // Gefüllt geschlossen (maximiert oder Bereich ausgefüllt) und füllt jetzt fast den Arbeitsbereich bzw. Bereich.
+        if ((last.Maximized || last.Dock is { IsFull: true }) && (NearlyFills(frame, work) || NearlyFills(frame, areaWork)))
+            return true;
+        if (last.Dock is not { } zone) return false;
+        // Angedockte Größe wiederhergestellt: Bereich des Andockens, wenn er noch angeschlossen ist (sonst der des letzten
+        // freien Zustands, wenn es derselbe war), oder der Bereich, in dem das Fenster jetzt liegt.
+        Rectangle? dockWork = FindMonitor(last.MonitorId)?.WorkArea ??
+                              (string.Equals(last.MonitorId, closed.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+                               closed.WorkArea.Width > 0 ? closed.WorkArea : null);
+        if (dockWork is { } dw && SizeMatches(frame.Size, zone.On(dw).Size, scaleRatio, work.Size)) return true;
+        // Monitor des Andockens nicht angeschlossen: seine Größe aus den Monitorprofilen (z. B. auf dem breiten Monitor
+        // angedockt geschlossen, mit dieser Größe auf dem Laptop wieder aufgegangen).
+        if (dockWork == null && RememberedBounds(last.MonitorId) is { } rb && MatchesZoneOnBounds(frame.Size, zone.On(rb).Size))
+            return true;
+        return SizeMatches(frame.Size, zone.On(areaWork).Size, 1.0, work.Size);
     }
 
     /// <summary>Füllt der Rahmen den Arbeitsbereich fast ganz aus (je mindestens 85 %)?</summary>
     internal static bool NearlyFills(Rectangle frame, Rectangle work) =>
         work.Width > 0 && work.Height > 0 && frame.Width >= work.Width * 0.85 && frame.Height >= work.Height * 0.85;
+
+    /// <summary>
+    /// Hat ein normales Fenster praktisch die Größe des Arbeitsbereichs (je mindestens 95 %, höchstens etwas größer)? So
+    /// gehen Programme auf, die maximiert oder angedockt geschlossen wurden und sich nur ihre Größe merken.
+    /// </summary>
+    internal static bool FillsArea(Rectangle frame, Rectangle work) =>
+        work.Width > 0 && work.Height > 0 &&
+        frame.Width >= work.Width * 0.95 && frame.Height >= work.Height * 0.95 &&
+        frame.Width <= work.Width + 32 && frame.Height <= work.Height + 32;
+
+    /// <summary>
+    /// Passt die Größe zu einem angedockten Platz (<paramref name="zoneBounds"/> = Platz auf dem ganzen Bildschirm bzw. Bereich,
+    /// ohne Taskleiste)? Breite ±3 % (mindestens 16 px), Höhe 90–100 % – die Taskleiste fehlt in der Rechnung.
+    /// </summary>
+    internal static bool MatchesZoneOnBounds(Size frame, Size zoneBounds) =>
+        zoneBounds.Width > 0 && zoneBounds.Height > 0 &&
+        Math.Abs(frame.Width - zoneBounds.Width) <= Math.Max(16, zoneBounds.Width * 0.03) &&
+        frame.Height >= zoneBounds.Height * 0.9 && frame.Height <= zoneBounds.Height + 16;
+
+    /// <summary>
+    /// Größe (in Pixeln, mit Taskleiste) eines gemerkten Monitors oder Bereichs, der gerade nicht angeschlossen ist – aus den
+    /// Monitorprofilen. null = unbekannt.
+    /// </summary>
+    private Rectangle? RememberedBounds(string monitorId)
+    {
+        int index = MonitorSplit.PartIndex(monitorId);
+        int hash = monitorId.LastIndexOf('#');
+        string key = index >= 1 && hash > 0 ? monitorId[..hash] : monitorId;
+        if (_profiles.Get(key) is not { Width: > 0, Height: > 0 } p) return null;
+        if (index < 1) return new Rectangle(0, 0, p.Width, p.Height);
+        int left = (int)Math.Round(p.Width * (p.LeftPercent ?? _settings.SplitLeftPercent) / 100.0);
+        return index == 1 ? new Rectangle(0, 0, left, p.Height) : new Rectangle(left, 0, p.Width - left, p.Height);
+    }
 
     /// <summary>
     /// Maximiertes Fenster per Tastatur (Win+Umschalt+Pfeil) oder vom Programm von einem anderen Monitor auf einen geteilten
@@ -2007,7 +2066,11 @@ internal sealed class WindowTracker : IDisposable
     /// </summary>
     private bool UndockByDrag(WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, Rectangle dragStart)
     {
-        if (tw.AppDocked)
+        bool quasi = tw.DragFromQuasiDock;
+        tw.DragFromQuasiDock = false;
+        // Von der App angedockt oder nur (fast) so groß wie der Bereich: Für Windows ein normales Fenster, das beim Ziehen
+        // seine Größe behält.
+        if (tw.AppDocked || quasi)
         {
             if (snap.FrameRect.Size != dragStart.Size)
             {
@@ -2017,7 +2080,8 @@ internal sealed class WindowTracker : IDisposable
             if (IsNear(snap.FrameRect, dragStart, 4)) return false; // nur angeklickt
         }
         tw.FreeByUser = true; // aus dem angedockten Bereich gezogen
-        if (!tw.HasNormalFrame || !_settings.Enabled)
+        // Von Windows angedockt, ohne gemerkte freie Größe: Windows gibt dem Fenster seine Größe von vor dem Andocken zurück.
+        if (!_settings.Enabled || (!tw.HasNormalFrame && !tw.AppDocked && !quasi))
         {
             tw.ClearDock();
             return false;
