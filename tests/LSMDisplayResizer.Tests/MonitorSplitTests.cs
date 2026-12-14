@@ -242,6 +242,12 @@ public class SplitSettingsTests
             entry = reloaded with { Layouts = new() { ["S:IVM:1|S:IVM:2"] = new StoredLayout("S:IVM:2", false, null, UserFree: true) } };
             Assert.True(store.Save([entry], now));
             Assert.True(store.Load(now)[0].Layouts!["S:IVM:1|S:IVM:2"].UserFree);
+
+            // Seite des Monitors (rechter Station-Monitor) übersteht Speichern und Laden; ältere Einträge haben keine.
+            Assert.Null(store.Load(now)[0].Layouts!["S:IVM:1|S:IVM:2"].Side);
+            entry = reloaded with { Last = new StoredLayout("S:IVM:2", true, null, Side: 2) };
+            Assert.True(store.Save([entry], now));
+            Assert.Equal(2, store.Load(now)[0].Last!.Side);
         }
         finally
         {

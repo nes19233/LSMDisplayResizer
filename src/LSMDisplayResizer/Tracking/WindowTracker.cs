@@ -133,6 +133,16 @@ internal sealed class WindowTracker : IDisposable
         /// <summary>Größe, die der Benutzer zuletzt selbst am Rand gezogen hat – so ein Fenster ist nie „quasi angedockt“.</summary>
         public Size? UserSize;
 
+        /// <summary>
+        /// Bis dahin hält die App ein eben von ihr angedocktes Fenster im Bereich, falls das Programm oder Windows es gleich
+        /// wieder verändert (siehe <see cref="TryKeepDock"/>); <see cref="DockGuardFixes"/> = so oft schon zurückgesetzt.
+        /// </summary>
+        public DateTime DockGuardUntil;
+        public int DockGuardFixes;
+
+        /// <summary>Angedockt und über den ganzen Monitor (Vollbild) – schon protokolliert (einmal je Andocken).</summary>
+        public bool FullScreenNoted;
+
         /// <summary>Rahmen beim Beginn des Ziehens/der Größenänderung mit der Maus.</summary>
         public Rectangle DragStartFrame;
 
@@ -252,7 +262,11 @@ internal sealed class WindowTracker : IDisposable
     /// <param name="UserFree">Frei, weil der Benutzer es so wollte (siehe <see cref="TrackedWindow.FreeByUser"/>) – nicht nur,
     /// weil das Programm so aufging oder die App es umgerechnet hat. Nur dann gilt „in dieser Konstellation frei“ mehr als
     /// die Anordnung beim Schließen (siehe <see cref="TryReopenArranged"/>).</param>
-    private readonly record struct LayoutEntry(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false)
+    /// <param name="Side">Seite des (ungeteilten) Monitors, wenn mehrere nebeneinander standen: 1 = ganz links, 2 = ganz rechts,
+    /// sonst null. Auf einem geteilten breiten Monitor gehört das Fenster in den Bereich auf derselben Seite (siehe
+    /// <see cref="AreaFromHistory"/>) – die Lage innerhalb des Monitors sagt darüber nichts.</param>
+    private readonly record struct LayoutEntry(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false,
+        int? Side = null)
     {
         /// <summary>Maximiert oder angedockt – Windows bzw. die App ordnen das Fenster, nicht der Benutzer frei.</summary>
         public bool IsArranged => Maximized || Dock != null;
@@ -310,9 +324,10 @@ internal sealed class WindowTracker : IDisposable
             return layouts;
         }
 
-        private static StoredLayout ToStoredLayout(LayoutEntry e) => new(e.MonitorId, e.Maximized, e.Dock, e.UserFree);
+        private static StoredLayout ToStoredLayout(LayoutEntry e) => new(e.MonitorId, e.Maximized, e.Dock, e.UserFree, e.Side);
 
-        private static LayoutEntry FromStoredLayout(StoredLayout s) => new(s.MonitorId, s.Maximized, s.Dock, s.UserFree);
+        private static LayoutEntry FromStoredLayout(StoredLayout s) =>
+            new(s.MonitorId, s.Maximized, s.Dock, s.UserFree, s.Side is 1 or 2 ? s.Side : null);
     }
 
     /// <summary>Höchstzahl gemerkter Monitorkonstellationen je Fenster (die am längsten nicht benutzten fallen heraus).</summary>
@@ -335,6 +350,12 @@ internal sealed class WindowTracker : IDisposable
 
     /// <summary>Nach einer eigenen Änderung werden Ereignisse dieses Fensters kurz nur protokolliert.</summary>
     private static readonly TimeSpan OwnChangeSuppression = TimeSpan.FromMilliseconds(800);
+
+    /// <summary>So lange nach dem Andocken durch die App wird ein vom Programm gleich wieder verändertes Fenster zurückgesetzt.</summary>
+    private static readonly TimeSpan DockGuardTime = TimeSpan.FromSeconds(30);
+
+    /// <summary>Höchstens so oft je Andocken – die App kämpft nie dauerhaft gegen ein Programm an.</summary>
+    private const int MaxDockGuardFixes = 2;
 
     // --- Anzeigeänderungen (An-/Abdocken) ---------------------------------------------------
     // Windows meldet nicht, wann es mit dem Umräumen fertig ist. Stattdessen wird "Ruhe" erkannt:
@@ -413,6 +434,11 @@ internal sealed class WindowTracker : IDisposable
     /// bis wieder ein echter Monitor da ist; dann wird von dort aus umgerechnet.
     /// </summary>
     private bool _onPlaceholder;
+    /// <summary>
+    /// Monitore (Kennung, Lage) der letzten echten Konstellation – während einer Anzeigeänderung die von vorher. Für die
+    /// Seite eines nicht mehr angeschlossenen Monitors bei Einträgen ohne gemerkte Seite (siehe <see cref="PreviousSide"/>).
+    /// </summary>
+    private List<(string Key, Rectangle Bounds)> _lastScreens = [];
     private bool _disposed;
 
     /// <summary>Zustände eingefroren: Anzeigeänderung läuft oder nur Ersatzanzeige aktiv.</summary>
@@ -463,6 +489,7 @@ internal sealed class WindowTracker : IDisposable
         LoadMemory();
         _profiles.Load();
         _profiles.Touch(_monitors.GetAll(), DateTime.UtcNow);
+        RememberScreens();
         SnapshotAllWindows();
         // Schon beim Start ein noch nicht entschiedener breiter Monitor: nach kurzer Ruhe fragen (ohne Neuanordnung).
         if (UndecidedMonitors().Count > 0)
@@ -665,7 +692,8 @@ internal sealed class WindowTracker : IDisposable
         }
 
         if (reason == SkipReason.Maximized && snap != null && trigger is Trigger.Location or Trigger.Drag && known != null &&
-            (TryMaximizeToArea(hwnd, snap, known, byDrag: trigger == Trigger.Drag) ||
+            ((trigger == Trigger.Location && _monitors.FromWindow(hwnd) is { } maxScreen && TryKeepDock(hwnd, snap, maxScreen, known)) ||
+             TryMaximizeToArea(hwnd, snap, known, byDrag: trigger == Trigger.Drag) ||
              (trigger == Trigger.Location && TryMaximizedOntoWideMonitor(hwnd, snap, known))))
         {
             return;
@@ -680,8 +708,19 @@ internal sealed class WindowTracker : IDisposable
         var physical = _monitors.FromWindow(hwnd);
         if (physical == null) return;
 
+        // Eben angedockt, und das Programm hat es selbst wieder verändert (z. B. Outlook über den ganzen Monitor): zurück.
+        if (trigger == Trigger.Location && known != null && TryKeepDock(hwnd, snap, physical, known)) return;
+
         if (WindowInspector.IsFullScreen(snap, physical.Bounds))
         {
+            // Von der App angedockt, jetzt über den ganzen Monitor: einmal protokollieren – sonst bliebe unsichtbar, warum das
+            // Fenster nicht mehr im Bereich ist. Ein echtes Vollbild (Video, Präsentation) bleibt unberührt.
+            if (known is { AppDocked: true, FullScreenNoted: false } && trigger == Trigger.Location && !Frozen)
+            {
+                known.FullScreenNoted = true;
+                Log.Info($"{snap.Describe()}: angedockt, füllt jetzt den ganzen Monitor {physical.DisplayName} " +
+                         $"({snap.FrameRect.Width}×{snap.FrameRect.Height}, Vollbild) – unverändert");
+            }
             HandleSkipped(hwnd, SkipReason.FullScreen, snap, trigger);
             return;
         }
@@ -732,6 +771,21 @@ internal sealed class WindowTracker : IDisposable
                 var area = MonitorSplit.AreaFor(physical, wholeWide: false, center, SplitFor(physical));
                 if (zone.IsFull && !area.IsPart) MaximizeOn(hwnd, snap, known, area, "angedockt auf einen anderen Monitor verschoben");
                 else DockInto(hwnd, snap, known, area, zone, "angedockt auf einen anderen Monitor verschoben");
+                return;
+            }
+            // Vom Programm oder einem anderen Werkzeug deutlich verändert – nicht nur ein paar Pixel, nicht vom Benutzer gezogen
+            // und nicht kurz nach dem Andocken (das fängt TryKeepDock ab): nicht mehr angedockt. Das Fenster bleibt, wie es ist,
+            // und gilt als frei – sonst hielte die App es weiter für angedockt und setzte es beim nächsten Wechsel zurück.
+            if (trigger == Trigger.Location && !Frozen && DateTime.UtcNow >= known.SuppressUntil && known.Dock is { } kept &&
+                FindMonitor(known.DockMonitorId) is { } keptArea && !IsNear(snap.FrameRect, known.DockFrame, 32) &&
+                !IsNear(snap.FrameRect, kept.On(keptArea.WorkArea), 32))
+            {
+                var here = Reference(physical, snap.FrameRect);
+                known.ClearDock();
+                known.Record(here, snap.FrameRect);
+                RememberLayout(known, here, maximized: false);
+                Log.Info($"{snap.Describe()}: war angedockt, vom Programm auf {snap.FrameRect.Width}×{snap.FrameRect.Height} " +
+                         $"verändert – gilt jetzt als freies Fenster auf {here.DisplayName}, unverändert");
                 return;
             }
             HandleSkipped(hwnd, SkipReason.Arranged, snap, trigger, appDocked: true);
@@ -1104,9 +1158,8 @@ internal sealed class WindowTracker : IDisposable
         _reopenChecks.Remove(hwnd);
         if (tw.Identity.Length == 0 || !tw.HasNormalFrame) return;
 
-        _closed.Remove(tw.Identity); // neu einfügen = ans Ende (jüngster Eintrag)
-        _closed[tw.Identity] = ClosedWindow.Of(tw, DateTime.UtcNow);
-        if (_closed.Count > MaxClosedWindows) _closed.Remove(_closed.Keys.First());
+        PutLast(_closed, tw.Identity, ClosedWindow.Of(tw, DateTime.UtcNow)); // ans Ende (jüngster Eintrag)
+        if (_closed.Count > MaxClosedWindows) _closed.Remove(_closed.MinBy(p => p.Value.LastUsedUtc).Key);
     }
 
     /// <summary>
@@ -1436,6 +1489,7 @@ internal sealed class WindowTracker : IDisposable
             if (AdjustAfterDisplayChange(hwnd, adjust)) _adjustedThisChange++;
         }
         _userMovedDuringChange.Clear();
+        RememberScreens();
 
         string how = calm ? "alle Fenster ruhen" : "Höchstdauer erreicht";
         Log.Info(adjust
@@ -1529,11 +1583,12 @@ internal sealed class WindowTracker : IDisposable
             }
 
             var previous = MonitorChange.Of(tw);
+            var target = SameSideTarget(tw, physical, previous) ?? ConversionTarget(monitor, previous, snap.FrameRect);
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
             if (!adjust) return false;
 
-            OnMonitorChanged(snap, previous, ConversionTarget(monitor, previous, snap.FrameRect), byDrag: false, tw);
+            OnMonitorChanged(snap, previous, target, byDrag: false, tw);
             return true;
         }
         catch (Exception ex)
@@ -1541,6 +1596,25 @@ internal sealed class WindowTracker : IDisposable
             Log.Error($"Fehler bei Fenster 0x{hwnd.ToInt64():X} nach der Anzeigeänderung", ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Freies Fenster nach einer Anzeigeänderung, sein Monitor bzw. Bereich ist nicht mehr angeschlossen: Lag es ganz links
+    /// bzw. rechts (linker/rechter Bereich eines geteilten Monitors, linker/rechter von mehreren Monitoren), kommt es auf die
+    /// gleiche Seite – in den Bereich des geteilten Monitors, auf dem es jetzt liegt, bzw. auf den Monitor derselben Seite.
+    /// Windows legt die Fenster beim Wechsel irgendwohin (nach einer Ersatzanzeige alle nach links oben). null = keine Seite.
+    /// </summary>
+    private MonitorDescriptor? SameSideTarget(TrackedWindow tw, MonitorDescriptor physical, MonitorChange previous)
+    {
+        if (previous.WholeWide || FindMonitor(tw.MonitorId) != null) return null;
+        int index = MonitorSplit.PartIndex(tw.MonitorId);
+        int? side = index >= 1
+            ? (index == 1 ? 1 : 2)
+            : PreviousSide(tw.Last is { } l && string.Equals(l.MonitorId, tw.MonitorId, StringComparison.OrdinalIgnoreCase)
+                ? l
+                : new LayoutEntry(tw.MonitorId, false));
+        if (side is not { } s) return null;
+        return SideArea(MonitorSplit.Parts(physical, SplitFor(physical)), s) ?? SameSideMonitor(s);
     }
 
     /// <summary>
@@ -1568,7 +1642,14 @@ internal sealed class WindowTracker : IDisposable
 
         if (entry.Maximized)
         {
-            if (isMaximized && string.Equals(physical.Key, target.Whole.Key, StringComparison.OrdinalIgnoreCase)) return true;
+            if (isMaximized && string.Equals(physical.Key, target.Whole.Key, StringComparison.OrdinalIgnoreCase))
+            {
+                // Schon richtig: trotzdem als letzte Anordnung merken – Ausgangsbasis für den nächsten Wechsel, sonst gälte
+                // noch die der Konstellation davor (samt einem veralteten Andock-Zustand).
+                ClearStaleDock(tw, target);
+                RememberLayout(tw, target.Whole, maximized: true, own: true);
+                return true;
+            }
             restored = MaximizeOn(hwnd, snap, tw, target, "Anordnung wiederhergestellt (bekannte Monitorkonstellation)");
             return true;
         }
@@ -1765,6 +1846,7 @@ internal sealed class WindowTracker : IDisposable
         {
             tw.SetDock(area, zone, snap.FrameRect, appDocked: !IsWindowArranged(hwnd) || tw.AppDocked);
             RememberLayout(tw, area, maximized: false, zone, own: true);
+            if (tw.AppDocked) StartDockGuard(tw);
             return false;
         }
 
@@ -1780,9 +1862,65 @@ internal sealed class WindowTracker : IDisposable
         tw.WasMaxOrMin = false;
         tw.SetDock(area, zone, result.ActualFrame, appDocked: true);
         RememberLayout(tw, area, maximized: false, zone, own: true);
+        StartDockGuard(tw);
         string where = zone.IsFull ? "füllt den Bereich" : $"Bereich {zone}";
         Log.Info($"{snap.Describe()}: {context}; angedockt auf {area.DisplayName}, {where} " +
                  $"({result.ActualFrame.Width}×{result.ActualFrame.Height})");
+        return true;
+    }
+
+    /// <summary>
+    /// Maximiertes Fenster auf <paramref name="monitor"/>: Ein Andock-Zustand von einem anderen Monitor ist veraltet und wird
+    /// vergessen – sonst würde das Fenster beim Verkleinern als „angedockt auf einen anderen Monitor verschoben“ behandelt.
+    /// Einer auf demselben Monitor bleibt (verkleinert kommt es dorthin zurück).
+    /// </summary>
+    private void ClearStaleDock(TrackedWindow tw, MonitorDescriptor monitor)
+    {
+        if (tw.Dock != null && !string.Equals(FindMonitor(tw.DockMonitorId)?.Whole.Key, monitor.Whole.Key, StringComparison.OrdinalIgnoreCase))
+            tw.ClearDock();
+    }
+
+    private static void StartDockGuard(TrackedWindow tw)
+    {
+        tw.DockGuardUntil = DateTime.UtcNow + DockGuardTime;
+        tw.DockGuardFixes = 0;
+        tw.FullScreenNoted = false;
+    }
+
+    /// <summary>Hat der Benutzer innerhalb von <paramref name="within"/> Maus oder Tastatur benutzt? Unbekannt = ja.</summary>
+    private static bool RecentUserInput(TimeSpan within)
+    {
+        var info = new LASTINPUTINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<LASTINPUTINFO>() };
+        if (!GetLastInputInfo(ref info)) return true;
+        return unchecked((uint)Environment.TickCount - info.dwTime) < within.TotalMilliseconds;
+    }
+
+    /// <summary>
+    /// Kurz nachdem die App ein Fenster angedockt hat, verändert das Programm oder Windows es selbst wieder – Outlook z. B.
+    /// zieht sich nach einem Monitorwechsel als normales Fenster mit dem Rechteck eines maximierten über den ganzen Monitor
+    /// samt Taskleiste auf, andere maximieren sich. Der Benutzer war es nicht (Ziehen und Andocken per Tastatur kommen anders
+    /// an, Maximieren zählt nur ohne gerade erfolgte Eingabe): zurück
+    /// in den Bereich – höchstens <see cref="MaxDockGuardFixes"/>-mal, damit die App nie dauerhaft gegen ein Programm ankämpft.
+    /// Ein echtes Vollbild (genau der Monitor) und ein Wechsel auf einen anderen Monitor bleiben unberührt. Rückgabe: erledigt.
+    /// </summary>
+    private bool TryKeepDock(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw)
+    {
+        if (!tw.AppDocked || tw.Dock is not { } zone || tw.InMoveSize || Frozen || !_settings.Enabled) return false;
+        if (DateTime.UtcNow >= tw.DockGuardUntil || tw.DockGuardFixes >= MaxDockGuardFixes) return false;
+        if (IsNear(snap.FrameRect, tw.DockFrame) || IsNear(snap.FrameRect, physical.Bounds, 1)) return false;
+        // Maximiert: nur, wenn der Benutzer gerade nichts getan hat (Doppelklick, Schaltfläche und Win+Pfeil sind Eingaben).
+        if (IsZoomed(hwnd) && RecentUserInput(TimeSpan.FromSeconds(2))) return false;
+        if (FindMonitor(tw.DockMonitorId) is not { } area ||
+            !string.Equals(area.Whole.Key, physical.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        int fixes = tw.DockGuardFixes + 1;
+        var until = tw.DockGuardUntil;
+        DockInto(hwnd, snap, tw, area, zone,
+            $"vom Programm gleich wieder verändert ({snap.FrameRect.Width}×{snap.FrameRect.Height})");
+        tw.DockGuardFixes = fixes;
+        tw.DockGuardUntil = until;
         return true;
     }
 
@@ -1845,11 +1983,28 @@ internal sealed class WindowTracker : IDisposable
                 changed = DockInto(hwnd, snap, tw, half, DockZone.Full, "war auf dieser Monitorhälfte maximiert");
                 return true;
             }
-            // Maximiert auf einem normalen Monitor, jetzt auf einem geteilten breiten: den Bereich ausfüllen, in dem das Fenster
-            // zuletzt auf diesem Monitor war.
-            if (MaximizedTargetArea(tw, last, physical) is not { } area) return false;
-            changed = DockInto(hwnd, snap, tw, area, DockZone.Full, "war auf einem anderen Monitor maximiert");
-            return true;
+            // Maximiert auf einem normalen Monitor, jetzt auf einem geteilten breiten: den Bereich auf derselben Seite (rechter
+            // Monitor → rechter Bereich) bzw. den, in dem das Fenster zuletzt auf diesem Monitor war.
+            if (MaximizedTargetArea(tw, last, physical) is { } area)
+            {
+                changed = DockInto(hwnd, snap, tw, area, DockZone.Full, "war auf einem anderen Monitor maximiert");
+                return true;
+            }
+            // Monitor nicht mehr angeschlossen, jetzt mehrere ungeteilte nebeneinander: auf dem Monitor derselben Seite
+            // maximieren (Windows legt beim Wechsel meist alles auf den Hauptmonitor).
+            if (FindMonitor(last.MonitorId) == null && PreviousSide(last) is { } side && SameSideMonitor(side) is { } sameSide)
+            {
+                if (IsZoomed(hwnd) && string.Equals(physical.Key, sameSide.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    ClearStaleDock(tw, sameSide);
+                    RememberLayout(tw, sameSide, maximized: true, own: true);
+                    return true;
+                }
+                tw.ClearDock();
+                changed = MaximizeOn(hwnd, snap, tw, sameSide, "war auf dieser Seite maximiert");
+                return true;
+            }
+            return false;
         }
 
         var zone = last.Dock!.Value;
@@ -1861,13 +2016,19 @@ internal sealed class WindowTracker : IDisposable
             var parts = MonitorSplit.Parts(physical, SplitFor(physical));
             int index = MonitorSplit.PartIndex(last.MonitorId);
             target = index >= 1 && index <= parts.Count ? parts[index - 1]
-                : SameSideMonitor(index) ?? MonitorSplit.ForZone(physical, snap.FrameRect, SplitFor(physical));
+                : SameSideMonitor(index) ?? SideArea(parts, PreviousSide(last)) ??
+                  MonitorSplit.ForZone(physical, snap.FrameRect, SplitFor(physical));
         }
 
         // Füllte den Bereich ganz aus und landet auf einem ganzen Monitor (z. B. Bild-neben-Bild eingeschaltet): maximieren.
         if (zone.IsFull && !target.IsPart)
         {
-            if (IsZoomed(hwnd) && string.Equals(physical.Key, target.Key, StringComparison.OrdinalIgnoreCase)) return true;
+            if (IsZoomed(hwnd) && string.Equals(physical.Key, target.Key, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearStaleDock(tw, target);
+                RememberLayout(tw, target, maximized: true, own: true);
+                return true;
+            }
             tw.ClearDock();
             changed = MaximizeOn(hwnd, snap, tw, target, "füllte einen Bereich aus");
             return true;
@@ -1889,6 +2050,45 @@ internal sealed class WindowTracker : IDisposable
         var screens = _monitors.GetAll().Where(m => !m.IsPlaceholder).ToList();
         if (screens.Count < 2 || screens.Any(m => MonitorSplit.Parts(m, SplitFor(m)).Count > 0)) return null;
         return SideOf(screens.Select(m => m.Bounds).ToList(), index) is { } i ? screens[i] : null;
+    }
+
+    /// <summary>
+    /// Seite des Bildschirms <paramref name="index"/> unter mehreren nebeneinander: 1 = ganz links, 2 = ganz rechts; null bei
+    /// nur einem Bildschirm, einem mittleren oder übereinander liegenden (siehe <see cref="SideOf"/>).
+    /// </summary>
+    internal static int? SideOfScreen(IReadOnlyList<Rectangle> screens, int index)
+    {
+        if (index < 0 || index >= screens.Count) return null;
+        if (SideOf(screens, 1) is not { } left || SideOf(screens, 2) is not { } right) return null;
+        return index == left ? 1 : index == right ? 2 : null;
+    }
+
+    /// <summary>Seite eines ungeteilten Monitors der aktuellen Konstellation (siehe <see cref="SideOfScreen"/>).</summary>
+    private int? CurrentSide(string monitorKey)
+    {
+        var screens = _monitors.GetAll().Where(m => !m.IsPlaceholder).ToList();
+        int i = screens.FindIndex(m => string.Equals(m.Key, monitorKey, StringComparison.OrdinalIgnoreCase));
+        return i < 0 ? null : SideOfScreen(screens.Select(m => m.Bounds).ToList(), i);
+    }
+
+    /// <summary>
+    /// Seite des Monitors, auf dem das Fenster zuletzt angeordnet war (siehe <see cref="LayoutEntry.Side"/>). Einträge älterer
+    /// Versionen haben keine – dann aus der letzten echten Konstellation, falls der Monitor dazugehörte.
+    /// </summary>
+    private int? PreviousSide(LayoutEntry? last)
+    {
+        if (last is not { } entry) return null;
+        if (entry.Side is { } side) return side;
+        if (MonitorSplit.PartIndex(entry.MonitorId) >= 1) return null;
+        int i = _lastScreens.FindIndex(s => string.Equals(s.Key, entry.MonitorId, StringComparison.OrdinalIgnoreCase));
+        return i < 0 ? null : SideOfScreen(_lastScreens.Select(s => s.Bounds).ToList(), i);
+    }
+
+    /// <summary>Merkt sich die angeschlossenen Monitore als letzte echte Konstellation (nie die Ersatzanzeige).</summary>
+    private void RememberScreens()
+    {
+        var screens = _monitors.GetAll().Where(m => !m.IsPlaceholder).Select(m => (m.Key, m.Bounds)).ToList();
+        if (screens.Count > 0) _lastScreens = screens;
     }
 
     /// <summary>
@@ -1967,7 +2167,7 @@ internal sealed class WindowTracker : IDisposable
         if (maximizedNow && closed.Last is not { IsArranged: true })
         {
             tw.UseNormalFrom(closed);
-            return MaximizedOpenIntoArea(hwnd, snap, physical, tw, context + ", maximiert aufgegangen");
+            return MaximizedOpenIntoArea(hwnd, snap, physical, tw, context + ", maximiert aufgegangen", PreviousSide(closed.Last));
         }
 
         // Unbekannte Konstellation (oder dort nicht bewusst frei): wie nach einem Monitorwechsel von der Anordnung beim
@@ -2068,21 +2268,22 @@ internal sealed class WindowTracker : IDisposable
     /// sich selbst): den Bereich ausfüllen (siehe <see cref="AreaFromHistory"/>). Rückgabe: erledigt (false, wenn der Monitor
     /// nicht geteilt ist).
     /// </summary>
-    private bool MaximizedOpenIntoArea(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, string context)
+    private bool MaximizedOpenIntoArea(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, string context,
+        int? side = null)
     {
         if (!_settings.Enabled || Frozen) return false;
         var parts = MonitorSplit.Parts(physical, SplitFor(physical));
         if (parts.Count == 0) return false;
         if (!tw.HasNormalFrame && WindowInspector.GetNormalFrame(hwnd) is { } normal && _monitors.FromRect(normal) is { } home)
             tw.Record(Reference(home, normal), normal);
-        DockInto(hwnd, snap, tw, AreaFromHistory(tw, physical, parts), DockZone.Full, context);
+        DockInto(hwnd, snap, tw, AreaFromHistory(tw, physical, parts, side), DockZone.Full, context);
         return true;
     }
 
     /// <summary>
     /// Bereich für ein Fenster, das auf einem anderen Monitor maximiert war und jetzt auf dem geteilten Monitor
     /// <paramref name="physical"/> liegt; null, wenn <paramref name="physical"/> nicht geteilt ist oder das Fenster dort schon
-    /// maximiert war. Bevorzugt der Bereich, in dem es zuletzt auf diesem Monitor war, sonst nach der Lage seiner freien Größe.
+    /// maximiert war. Siehe <see cref="AreaFromHistory"/>.
     /// </summary>
     private MonitorDescriptor? MaximizedTargetArea(TrackedWindow tw, LayoutEntry last, MonitorDescriptor physical)
     {
@@ -2090,15 +2291,22 @@ internal sealed class WindowTracker : IDisposable
         if (parts.Count == 0) return null;
         string lastPhysical = FindMonitor(last.MonitorId)?.Whole.Key ?? last.MonitorId;
         if (string.Equals(lastPhysical, physical.Key, StringComparison.OrdinalIgnoreCase)) return null;
-        return AreaFromHistory(tw, physical, parts);
+        return AreaFromHistory(tw, physical, parts, PreviousSide(last));
     }
 
+    /// <summary>Bereich auf der Seite <paramref name="side"/> (1 = links, 2 = rechts); null ohne Seite oder Bereiche.</summary>
+    private static MonitorDescriptor? SideArea(IReadOnlyList<MonitorDescriptor> parts, int? side) =>
+        parts.Count == 0 ? null : side switch { 1 => parts[0], 2 => parts[^1], _ => null };
+
     /// <summary>
-    /// Bereich des geteilten Monitors <paramref name="physical"/> für ein Fenster: der, in dem es zuletzt auf diesem Monitor
-    /// war, sonst nach der Lage seiner freien Größe.
+    /// Bereich des geteilten Monitors <paramref name="physical"/> für ein Fenster: Stand es zuletzt auf einem Monitor ganz links
+    /// bzw. rechts (<paramref name="side"/>, z. B. rechter Monitor der Station), der Bereich auf derselben Seite. Sonst der, in
+    /// dem es zuletzt auf diesem Monitor war, und erst dann nach der Lage seiner freien Größe.
     /// </summary>
-    private MonitorDescriptor AreaFromHistory(TrackedWindow tw, MonitorDescriptor physical, IReadOnlyList<MonitorDescriptor> parts)
+    private MonitorDescriptor AreaFromHistory(TrackedWindow tw, MonitorDescriptor physical, IReadOnlyList<MonitorDescriptor> parts,
+        int? side = null)
     {
+        if (SideArea(parts, side) is { } sameSide) return sameSide;
         // Zuletzt benutzte Konstellationen zuerst.
         foreach (var entry in tw.Layouts.Values.Reverse())
         {
@@ -2405,15 +2613,31 @@ internal sealed class WindowTracker : IDisposable
         // Frei: vom Benutzer gewollt, wenn er es gerade so gestellt hat oder es in dieser Konstellation schon bewusst frei war.
         bool userFree = !arranged && (tw.FreeByUser ||
                                       (tw.Layouts.TryGetValue(key, out var before) && before is { IsArranged: false, UserFree: true }));
-        var entry = new LayoutEntry(monitor.Key, maximized, dock, userFree);
+        var entry = new LayoutEntry(monitor.Key, maximized, dock, userFree, monitor.IsPart ? null : CurrentSide(monitor.Key));
         tw.Last = entry;
         if (!_settings.RestoreLayoutPerConfiguration || Frozen) return;
         // Nur merken, wenn der Monitor zur ermittelten Konstellation gehört (Schutz vor Momentaufnahmen mitten im Umbau).
         if (!key.Split('|').Contains(monitor.Whole.Key, StringComparer.OrdinalIgnoreCase)) return;
-        // Neu einfügen = ans Ende (zuletzt benutzt); nur die jüngsten Konstellationen behalten.
-        tw.Layouts.Remove(key);
-        tw.Layouts[key] = entry;
+        // Ans Ende (zuletzt benutzt); nur die jüngsten Konstellationen behalten.
+        PutLast(tw.Layouts, key, entry);
         while (tw.Layouts.Count > MaxLayoutsPerWindow) tw.Layouts.Remove(tw.Layouts.Keys.First());
+    }
+
+    /// <summary>
+    /// Setzt <paramref name="key"/> ans Ende (zuletzt benutzt). Entfernen und neu Einfügen genügt bei Dictionary nicht: Der
+    /// frei gewordene Platz wird wiederverwendet, der Eintrag stünde wieder an derselben Stelle.
+    /// </summary>
+    internal static void PutLast<TKey, TValue>(Dictionary<TKey, TValue> dict, TKey key, TValue value) where TKey : notnull
+    {
+        if (dict.Count > 0 && dict.Comparer.Equals(dict.Keys.Last(), key))
+        {
+            dict[key] = value;
+            return;
+        }
+        var rest = dict.Where(p => !dict.Comparer.Equals(p.Key, key)).ToList();
+        dict.Clear();
+        foreach (var (k, v) in rest) dict[k] = v;
+        dict[key] = value;
     }
 
     private void OnCleanupTick()

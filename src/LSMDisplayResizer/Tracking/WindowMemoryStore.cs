@@ -18,7 +18,8 @@ internal sealed record StoredRect(int X, int Y, int Width, int Height)
 /// (fehlt in Dateien älterer Versionen → null). <c>UserFree</c>: frei, weil der Benutzer es so wollte (fehlt in älteren
 /// Dateien → false).
 /// </summary>
-internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false);
+internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false,
+    int? Side = null);
 
 /// <summary>
 /// Letzter normaler Zustand der Fenster eines Programms (Schlüssel: Programm und Fensterklasse, z. B.

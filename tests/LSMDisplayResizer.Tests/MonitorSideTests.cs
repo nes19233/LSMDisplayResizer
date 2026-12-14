@@ -30,4 +30,37 @@ public class MonitorSideTests
 
     [Fact]
     public void EinMonitor_KeineSeite() => Assert.Null(WindowTracker.SideOf([new Rectangle(0, 0, 2880, 1800)], 1));
+
+    // Umgekehrt: Seite des Monitors, auf dem ein Fenster maximiert war – rechter Station-Monitor → rechter Bereich, egal wo
+    // das Fenster innerhalb des Monitors lag.
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    public void Station_SeiteDesMonitors(int index, int expected) =>
+        Assert.Equal(expected, WindowTracker.SideOfScreen(Station, index));
+
+    [Fact]
+    public void HauptmonitorRechts_SeiteDesMonitors()
+    {
+        IReadOnlyList<Rectangle> screens = [new(0, 0, 1920, 1080), new(-1920, 0, 1920, 1080)];
+        Assert.Equal(2, WindowTracker.SideOfScreen(screens, 0));
+        Assert.Equal(1, WindowTracker.SideOfScreen(screens, 1));
+    }
+
+    [Fact]
+    public void DreiMonitore_MittlererOhneSeite()
+    {
+        IReadOnlyList<Rectangle> screens = [new(0, 0, 1920, 1080), new(1920, 0, 1920, 1080), new(-1920, 0, 1920, 1080)];
+        Assert.Null(WindowTracker.SideOfScreen(screens, 0));
+        Assert.Equal(2, WindowTracker.SideOfScreen(screens, 1));
+        Assert.Equal(1, WindowTracker.SideOfScreen(screens, 2));
+    }
+
+    [Fact]
+    public void EinMonitorOderUebereinander_KeineSeite()
+    {
+        Assert.Null(WindowTracker.SideOfScreen([new Rectangle(0, 0, 3840, 1600)], 0));
+        Assert.Null(WindowTracker.SideOfScreen([new Rectangle(0, 0, 1920, 1080), new Rectangle(0, -1080, 1920, 1080)], 1));
+        Assert.Null(WindowTracker.SideOfScreen(Station, 2));
+    }
 }
