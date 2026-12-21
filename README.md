@@ -61,6 +61,10 @@ Außerdem:
     maximiert“) – den, in dem es zuletzt auf diesem Monitor war; ohne Teilung bleibt es maximiert.
   - *Einen Bereich ausfüllend* auf dem breiten Monitor: auf einem normalen Monitor (z. B. dem Laptop) maximiert.
   - Wird es danach verkleinert bzw. herausgezogen, gilt die letzte freie Größe, umgerechnet auf den aktuellen Monitor.
+    Als frei zählt nur, was weder maximiert noch angedockt noch bildschirmfüllend war. Hauptfenster und andere Fenster
+    eines Programms (z. B. Outlook und einzelne Mails) behalten je ihre eigene freie Größe.
+  - *Bildschirmfüllend*, ohne maximiert oder angedockt zu sein (so gehen manche Programme auf): füllt auch den neuen
+    Monitor bzw. Bereich aus.
 - Von der App angedockte Fenster bleiben angedockt, bis man sie selbst mit der Maus verschiebt oder am Rand zieht –
   passt ein Programm seine Größe von sich aus leicht an (z. B. nach einem Skalierungswechsel), wird das nie als freie Größe
   gemerkt. Windows' eigenes Andocken per Tastenkombination auszulösen wäre unzuverlässig (nur für das Fenster im

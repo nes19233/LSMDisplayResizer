@@ -57,7 +57,10 @@ resized by hand every time. LSM Display Resizer does that for you.
 - **Basic rule on a monitor change:** the window's last state counts. Free windows are converted proportionally and stay
   free; a window maximized on a normal monitor fills an area of a split wide monitor (the one it last used on that
   monitor); a window filling an area is maximized on a normal monitor (e.g. the laptop); after restoring or dragging it
-  out, its last free size is converted to the current monitor. Windows the app snapped itself stay snapped until you move
+  out, its last free size is converted to the current monitor. Only a size that was neither maximized, snapped nor
+  filling the screen counts as free, and a program's main window and its other windows (e.g. Outlook and single mails)
+  each keep their own. A window that fills the screen without being maximized or snapped (some programs open like that)
+  also fills the new monitor or area. Windows the app snapped itself stay snapped until you move
   or resize them with the mouse – small size changes a program makes on its own are never remembered as its free size.
 - **Reset remembered window layout** (tray menu or Settings → General): forgets everything and remembers the current
   layout of the open windows anew; the previous state is kept as `windows.json.bak`.

@@ -15,16 +15,17 @@ internal sealed record StoredRect(int X, int Y, int Width, int Height)
 
 /// <summary>
 /// Gemerkter Monitor eines Fensters in einer Monitorkonstellation, bei angedockten Fenstern samt Bereich
-/// (fehlt in Dateien älterer Versionen → null). <c>UserFree</c>: frei, weil der Benutzer es so wollte (fehlt in älteren
-/// Dateien → false).
+/// (fehlt in Dateien älterer Versionen → null). <c>UserFree</c>: frei, weil der Benutzer es so wollte; <c>Filled</c>: füllte
+/// den Bildschirm bzw. Bereich aus, ohne maximiert oder angedockt zu sein (fehlen in älteren Dateien → false).
 /// </summary>
 internal sealed record StoredLayout(string MonitorId, bool Maximized, DockZone? Dock = null, bool UserFree = false,
-    int? Side = null);
+    int? Side = null, bool Filled = false);
 
 /// <summary>
 /// Letzter normaler Zustand der Fenster eines Programms (Schlüssel: Programm und Fensterklasse, z. B.
 /// "claude.exe|chrome_widgetwin_1"), dazu der gemerkte Monitor je Monitorkonstellation und die Anordnung beim Schließen
-/// (<c>Last</c>: frei, maximiert oder angedockt; fehlt in Dateien älterer Versionen → null).
+/// (<c>Last</c>: frei, maximiert oder angedockt; fehlt in Dateien älterer Versionen → null). <c>FreeSizes</c>: letzte wirklich
+/// freie Größe je Art von Fenster (fehlt in Dateien älterer Versionen → null).
 /// </summary>
 internal sealed record StoredWindow(
     string Identity,
@@ -37,7 +38,20 @@ internal sealed record StoredWindow(
     Dictionary<string, StoredLayout>? Layouts,
     DateTime LastUsedUtc,
     StoredLayout? Last = null,
-    bool? WholeWide = null);
+    bool? WholeWide = null,
+    List<StoredFreeSize>? FreeSizes = null);
+
+/// <summary>
+/// Letzte wirklich freie Größe (nicht maximiert, nicht angedockt, nicht bildschirmfüllend) einer Art von Fenster eines
+/// Programms. <c>Kind</c>: Art laut Fenstertitel ("Outlook", "Nachricht (HTML)", "" = ohne); null = unbekannt.
+/// </summary>
+internal sealed record StoredFreeSize(string? Kind, StoredRect Frame, StoredRect WorkArea, double Scale, double? Aspect,
+    bool WholeWide, DateTime AtUtc)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsValid => Frame is { Width: > 0, Height: > 0 } && WorkArea is { Width: > 0, Height: > 0 } &&
+                           Scale is >= 0.25 and <= 8 && Aspect is null or (> 0.05 and < 20);
+}
 
 /// <summary>
 /// Speichert die Fensterzustände dauerhaft (windows.json im Datenordner), damit sie einen Neustart der App oder des
