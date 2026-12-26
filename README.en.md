@@ -61,7 +61,17 @@ resized by hand every time. LSM Display Resizer does that for you.
   filling the screen counts as free, and a program's main window and its other windows (e.g. Outlook and single mails)
   each keep their own. A window that fills the screen without being maximized or snapped (some programs open like that)
   also fills the new monitor or area. Windows the app snapped itself stay snapped until you move
-  or resize them with the mouse – small size changes a program makes on its own are never remembered as its free size.
+  or resize them with the mouse – size changes a program makes on its own are never remembered as its free size.
+- **Snapping is exact to the pixel**, just like Windows does it: the left area ends where the right one begins; only the
+  thin, semi-transparent window borders let the background shine through. If a window is a few pixels off (Chrome, for
+  example, tends to grow by 2–5 pixels after being snapped and then sticks out over the middle), the app straightens it
+  right away – at the latest when you bring it to the front. The same goes for programs that reopen with their snapped
+  size (up to 16 pixels off) and for windows already open when the app starts. A size you set yourself by dragging an
+  edge is left alone. If a program changes itself back every time, the app gives up after three attempts for five minutes;
+  if it does not allow the exact size (minimum size), the window stays flush with the outer edge of the screen.
+- Windows offers no interface for programs to trigger its own snapping. That would only work by imitating the mouse or
+  keyboard, which would take the pointer away from you, only affect the foreground window and could send keystrokes to the
+  wrong window while you type – so the app places the windows itself.
 - **Reset remembered window layout** (tray menu or Settings → General): forgets everything and remembers the current
   layout of the open windows anew; the previous state is kept as `windows.json.bak`.
 - The window memory is saved per program in `%AppData%\LSM Display Resizer\windows.json` (every 5 minutes and on exit)

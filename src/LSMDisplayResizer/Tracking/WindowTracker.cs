@@ -212,6 +212,54 @@ internal sealed class WindowTracker : IDisposable
         public DateTime DockGuardUntil;
         public int DockGuardFixes;
 
+        /// <summary>
+        /// Größe, die der Benutzer zuletzt am Rand gezogen hat – anders als <see cref="UserSize"/> auch bei Fenstern in voller
+        /// Höhe. So ein Fenster wird nie an den Bereich angeglichen (siehe <see cref="TryAlignToArea"/>).
+        /// </summary>
+        public Size? SizedByHand;
+
+        /// <summary>Zuletzt gewünschte Lage und die, die das Programm stattdessen angenommen hat (Mindestgröße, ganze Zeilen).</summary>
+        private Rectangle _refusedTarget, _refusedFrame;
+        private int _refusals;
+        private int _straightened;
+        private DateTime _straightenedAt;
+
+        /// <summary>Windows hat das Andocken verweigert (Programm mit Administratorrechten) – nicht immer wieder versuchen.</summary>
+        public bool DockDenied;
+
+        /// <summary>Ergebnis des Andockens: Hat das Programm genau die gewünschte Lage angenommen?</summary>
+        public void NoteDocked(Rectangle target, Rectangle actual)
+        {
+            DockDenied = false;
+            if (actual == target) _refusals = 0;
+            else if (target == _refusedTarget && actual == _refusedFrame) _refusals++;
+            else (_refusedTarget, _refusedFrame, _refusals) = (target, actual, 1);
+        }
+
+        /// <summary>
+        /// Das Programm nimmt <paramref name="target"/> nicht an und bleibt bei <paramref name="frame"/> – zweimal versucht,
+        /// weil manche Programme beim ersten Mal noch mit einem Skalierungswechsel beschäftigt sind.
+        /// </summary>
+        public bool Refuses(Rectangle target, Rectangle frame) =>
+            _refusals >= 2 && target == _refusedTarget && frame == _refusedFrame;
+
+        /// <summary>
+        /// Darf die App das Fenster jetzt gerade rücken? Ja, sooft es nötig ist – nur wenn das Programm es jedes Mal gleich
+        /// (<see cref="StraightenFightTime"/>) wieder verändert, nach <see cref="MaxStraightenings"/> Versuchen erst nach
+        /// <see cref="StraightenPause"/> wieder: Die App kämpft nie dauerhaft gegen ein Programm an.
+        /// </summary>
+        public bool MayStraighten(Rectangle target, Rectangle frame, DateTime now)
+        {
+            if (DockDenied || Refuses(target, frame)) return false;
+            return _straightened < MaxStraightenings || now - _straightenedAt >= StraightenPause;
+        }
+
+        public void NoteStraightened(DateTime now)
+        {
+            _straightened = now - _straightenedAt < StraightenFightTime ? _straightened + 1 : 1;
+            _straightenedAt = now;
+        }
+
         /// <summary>Angedockt und über den ganzen Monitor (Vollbild) – schon protokolliert (einmal je Andocken).</summary>
         public bool FullScreenNoted;
 
@@ -436,6 +484,23 @@ internal sealed class WindowTracker : IDisposable
     /// <summary>Höchstens so oft je Andocken – die App kämpft nie dauerhaft gegen ein Programm an.</summary>
     private const int MaxDockGuardFixes = 2;
 
+    /// <summary>
+    /// Ein von der App angedocktes Fenster, das höchstens so weit neben seinem Platz liegt, wird wieder genau dorthin gesetzt.
+    /// Weiter weg ist es keine Ungenauigkeit mehr, sondern eine Änderung (siehe <see cref="ProcessCore"/>).
+    /// </summary>
+    private const int StraightenTolerance = 32;
+
+    /// <summary>
+    /// Ebenso ein Fenster, das weder App noch Windows angedockt haben, das aber mit allen vier Kanten so nah an einem Bereich
+    /// liegt – z. B. ein Programm, das mit seiner angedockten Größe wieder aufging und dabei um ein paar Pixel danebenliegt.
+    /// </summary>
+    private const int AlignTolerance = 16;
+
+    /// <summary>Höchstens so oft kurz nacheinander gerade rücken (siehe <see cref="TrackedWindow.MayStraighten"/>).</summary>
+    private const int MaxStraightenings = 3;
+    private static readonly TimeSpan StraightenFightTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StraightenPause = TimeSpan.FromMinutes(5);
+
     // --- Anzeigeänderungen (An-/Abdocken) ---------------------------------------------------
     // Windows meldet nicht, wann es mit dem Umräumen fertig ist. Stattdessen wird "Ruhe" erkannt:
 
@@ -642,7 +707,9 @@ internal sealed class WindowTracker : IDisposable
                     break;
 
                 case EVENT_SYSTEM_FOREGROUND:
-                    if (!_windows.ContainsKey(hwnd)) Schedule(hwnd, Trigger.Foreground);
+                    // Angedocktes Fenster nach vorn geholt: bei der Gelegenheit prüfen, ob es noch genau an seinem Platz liegt.
+                    if (!_windows.TryGetValue(hwnd, out var front) || front is { AppDocked: true, InMoveSize: false })
+                        Schedule(hwnd, Trigger.Foreground);
                     break;
 
                 case EVENT_SYSTEM_MOVESIZESTART:
@@ -879,9 +946,19 @@ internal sealed class WindowTracker : IDisposable
                          $"verändert – gilt jetzt als freies Fenster auf {here.DisplayName}, unverändert");
                 return;
             }
+            // Nur ein paar Pixel daneben (Chrome & Co. wachsen nach dem Andocken gern um 2–5 Pixel und ragen dann über die Mitte):
+            // wieder genau an den Platz.
+            if (trigger != Trigger.Snapshot && known.Dock is { } place && FindMonitor(known.DockMonitorId) is { } placeArea &&
+                TryStraighten(hwnd, snap, known, placeArea, place, StraightenTolerance))
+            {
+                return;
+            }
             HandleSkipped(hwnd, SkipReason.Arranged, snap, trigger, appDocked: true);
             return;
         }
+
+        if (trigger == Trigger.Drag && known != null)
+            known.SizedByHand = IsResize(known.DragStartFrame, snap.FrameRect) ? snap.FrameRect.Size : known.SizedByHand;
 
         var monitor = Reference(physical, snap.FrameRect);
 
@@ -894,6 +971,11 @@ internal sealed class WindowTracker : IDisposable
         // Andocken, sondern eine unbrauchbare Wiederherstellungsgröße – siehe RestoreFreeSize.
         bool restoredFromMax = trigger == Trigger.Location && !Frozen && _windows.TryGetValue(hwnd, out var maxBefore) &&
                                maxBefore is { WasMaxOrMin: true, Last.Maximized: true } && DateTime.UtcNow >= maxBefore.SuppressUntil;
+        if (trigger != Trigger.Snapshot && !restoredElsewhere && !restoredFromMax && known != null &&
+            TryAlignToArea(hwnd, snap, physical, known))
+        {
+            return;
+        }
         if (IsFullHeight(snap, monitor) && !restoredElsewhere && !restoredFromMax)
         {
             HandleSkipped(hwnd, SkipReason.FullHeight, snap, trigger);
@@ -1163,6 +1245,9 @@ internal sealed class WindowTracker : IDisposable
                 Log.Info($"{window.Describe()}: {context}; {sizes} ({how}) – Programm hat " +
                          $"{result.ActualFrame.Width}×{result.ActualFrame.Height} gewählt (eigene Mindest-/Höchstgröße)");
                 break;
+            case MoveOutcome.Gone:
+                Log.Debug($"{window.Describe()}: währenddessen geschlossen");
+                break;
             case MoveOutcome.AccessDenied:
                 Log.Warn($"{window.Describe()}: Zugriff verweigert. Das Programm läuft vermutlich mit " +
                          $"Administratorrechten – dafür muss {AppInfo.Name} ebenfalls als Administrator laufen.");
@@ -1275,8 +1360,8 @@ internal sealed class WindowTracker : IDisposable
     }
 
     /// <summary>
-    /// Beim Start der App (z. B. nach einem Update) schon offenes Fenster: nichts verändern, aber das Gedächtnis des Programms
-    /// übernehmen – die gemerkten Anordnungen je Konstellation und, liegt es genau so wie von der App angedockt (in einem
+    /// Beim Start der App (z. B. nach einem Update) schon offenes Fenster: nicht umräumen (nur ein angedocktes, das ein paar
+    /// Pixel danebenliegt, gerade rücken), aber das Gedächtnis des Programms übernehmen – die gemerkten Anordnungen je Konstellation und, liegt es genau so wie von der App angedockt (in einem
     /// Bereich eines geteilten Monitors oder wie in dieser Konstellation gemerkt), den angedockten Zustand samt freier Größe.
     /// Sonst wäre ein angedocktes Fenster nach jedem Neustart der App nur noch ein freies Fenster in Bereichsgröße, und beim
     /// nächsten Monitorwechsel ginge die Anordnung verloren.
@@ -1313,7 +1398,13 @@ internal sealed class WindowTracker : IDisposable
         tw.SetDock(area, zone, frame, appDocked: true);
         RememberLayout(tw, area, maximized: false, zone);
         Log.Info($"{snap.Describe()}: beim Start angedockt vorgefunden auf {area.DisplayName} ({zone})");
+        // Vom Benutzer dort zuletzt frei aufgestellt: könnte seine eigene, fast gleiche Größe sein – so lassen.
+        if (!WasSetFreeHere(closed)) TryStraighten(hwnd, snap, tw, area, zone, AlignTolerance);
     }
+
+    /// <summary>Hatte der Benutzer das geschlossene Fenster in dieser Monitorkonstellation zuletzt selbst frei aufgestellt?</summary>
+    private bool WasSetFreeHere(ClosedWindow? closed) =>
+        closed != null && closed.Layouts.TryGetValue(CurrentConfigKey(), out var last) && last is { IsArranged: false, UserFree: true };
 
     /// <summary>
     /// Neues Fenster eines Programms, dessen Fenster zuvor geschlossen wurde: nach der Schonfrist prüfen, ob es mit der
@@ -1371,6 +1462,7 @@ internal sealed class WindowTracker : IDisposable
                     MaximizedOpenIntoArea(hwnd, snap, screen, tw, "neu geöffnet, maximiert aufgegangen");
                     return;
                 }
+                if (reason == SkipReason.None && TryAlignToArea(hwnd, snap, screen, tw)) return;
                 if (reason != SkipReason.None || IsFullHeight(snap, screen)) return;
                 FitAcrossSplit(hwnd, snap, screen, tw, null);
                 return;
@@ -1387,6 +1479,7 @@ internal sealed class WindowTracker : IDisposable
             // Angedockt oder maximiert geschlossen (z. B. beim Herunterfahren): an den entsprechenden Platz – vor der Prüfung
             // auf volle Höhe, denn angedockte Fenster gehen meist mit der angedockten Größe als normale Fenster wieder auf.
             if (TryReopenArranged(hwnd, snap, reason, physical, tw, closed)) return;
+            if (reason == SkipReason.None && !WasSetFreeHere(closed) && TryAlignToArea(hwnd, snap, physical, tw)) return;
             if (reason != SkipReason.None || IsFullHeight(snap, physical)) return;
             if (FitAcrossSplit(hwnd, snap, physical, tw, closed)) return;
             var monitor = Reference(physical, snap.FrameRect);
@@ -1667,6 +1760,11 @@ internal sealed class WindowTracker : IDisposable
             _windows.TryGetValue(hwnd, out var tw);
             if (tw is { AppDocked: true })
             {
+                if (adjust && tw.Dock is { } place && FindMonitor(tw.DockMonitorId) is { } placeArea &&
+                    TryStraighten(hwnd, snap, tw, placeArea, place, StraightenTolerance))
+                {
+                    return true;
+                }
                 HandleSkipped(hwnd, SkipReason.Arranged, snap, Trigger.Snapshot, appDocked: true);
                 return false;
             }
@@ -1676,6 +1774,7 @@ internal sealed class WindowTracker : IDisposable
             bool squeezed = IsFullHeight(snap, monitor) && tw is { WasNormal: true, HasNormalFrame: true };
             if (IsFullHeight(snap, monitor) && !squeezed)
             {
+                if (adjust && tw != null && TryAlignToArea(hwnd, snap, physical, tw)) return true;
                 HandleSkipped(hwnd, SkipReason.FullHeight, snap, Trigger.Snapshot);
                 return false;
             }
@@ -1975,12 +2074,16 @@ internal sealed class WindowTracker : IDisposable
     /// <summary>
     /// Setzt ein Fenster angedockt in <paramref name="zone"/> von <paramref name="area"/> (ein maximiertes wird dabei
     /// normal). Windows kennt so gesetzte Fenster nicht als angedockt; die App erkennt sie an ihrem Rahmen.
-    /// Rückgabe: Das Fenster wurde verändert.
+    /// Gesetzt wird aufs Pixel genau, wie Windows es tut: Der linke Bereich endet, wo der rechte beginnt. Dazwischen
+    /// schimmern nur die feinen, halb durchsichtigen Fensterränder. Rückgabe: Das Fenster wurde verändert.
     /// </summary>
     private bool DockInto(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, MonitorDescriptor area, DockZone zone, string context)
     {
         Rectangle target = zone.On(area.WorkArea);
-        if (!IsZoomed(hwnd) && IsNear(snap.FrameRect, target, 4))
+        bool zoomed = IsZoomed(hwnd);
+        // Von Windows selbst angedockt: Rundung um einen Pixel lassen, sonst verlöre das Fenster für nichts seinen Andock-Zustand.
+        if (!zoomed && (snap.FrameRect == target || tw.Refuses(target, snap.FrameRect) ||
+                        (IsWindowArranged(hwnd) && IsNear(snap.FrameRect, target, 1))))
         {
             tw.SetDock(area, zone, snap.FrameRect, appDocked: !IsWindowArranged(hwnd) || tw.AppDocked);
             RememberLayout(tw, area, maximized: false, zone, own: true);
@@ -1989,9 +2092,18 @@ internal sealed class WindowTracker : IDisposable
         }
 
         tw.SuppressUntil = DateTime.UtcNow + TimeSpan.FromSeconds(2);
-        var result = WindowMover.MoveNormal(hwnd, target);
-        if (result.Outcome is not (MoveOutcome.Ok or MoveOutcome.Partial))
+        var result = WindowMover.Dock(hwnd, target, area.Whole.WorkArea);
+        if (result.Outcome == MoveOutcome.Gone)
         {
+            Log.Debug($"{snap.Describe()}: beim Andocken geschlossen");
+            return false;
+        }
+        // Liegt schon (fast) dort, und das Programm lässt es nicht genauer zu – kein fehlender Zugriff.
+        bool ownSize = !zoomed && result is { Outcome: MoveOutcome.AccessDenied, Win32Error: 0 } &&
+                       IsNear(result.ActualFrame, target, StraightenTolerance);
+        if (!ownSize && result.Outcome is not (MoveOutcome.Ok or MoveOutcome.Partial))
+        {
+            tw.DockDenied = result.Outcome == MoveOutcome.AccessDenied;
             Log.Warn($"{snap.Describe()}: konnte nicht in {area.DisplayName} gesetzt werden ({result.Outcome})");
             return false;
         }
@@ -1999,12 +2111,79 @@ internal sealed class WindowTracker : IDisposable
         tw.WasNormal = false;
         tw.WasMaxOrMin = false;
         tw.SetDock(area, zone, result.ActualFrame, appDocked: true);
+        tw.NoteDocked(target, result.ActualFrame);
         RememberLayout(tw, area, maximized: false, zone, own: true);
         StartDockGuard(tw);
+        // Nicht genau angekommen: gleich noch einmal, falls das Programm nur beschäftigt war (z. B. mit einem Skalierungswechsel).
+        if (result.ActualFrame != target && !tw.Refuses(target, result.ActualFrame)) Schedule(hwnd, Trigger.Location);
+        if (!zoomed && result.ActualFrame == snap.FrameRect) return false;
         string where = zone.IsFull ? "füllt den Bereich" : $"Bereich {zone}";
+        string own = result.ActualFrame == target ? string.Empty : $" statt {target.Width}×{target.Height}, vom Programm so gewählt";
         Log.Info($"{snap.Describe()}: {context}; angedockt auf {area.DisplayName}, {where} " +
-                 $"({result.ActualFrame.Width}×{result.ActualFrame.Height})");
+                 $"({result.ActualFrame.Width}×{result.ActualFrame.Height}{own})");
         return true;
+    }
+
+    /// <summary>Liegt ein Fenster nicht genau, aber höchstens <paramref name="tolerance"/> Pixel neben seinem Platz?</summary>
+    internal static bool IsSlightlyOff(Rectangle frame, Rectangle target, int tolerance) =>
+        frame != target && IsNear(frame, target, tolerance);
+
+    /// <summary>
+    /// Angedocktes Fenster liegt ein paar Pixel neben seinem Platz: wieder genau dorthin. Nicht, solange der Benutzer es
+    /// bewegt, und nicht endlos gegen ein Programm, das seine Größe selbst bestimmt. Rückgabe: erledigt.
+    /// </summary>
+    private bool TryStraighten(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, MonitorDescriptor area, DockZone zone, int tolerance)
+    {
+        if (Frozen || !_settings.Enabled || tw.InMoveSize || IsZoomed(hwnd)) return false;
+        var target = zone.On(area.WorkArea);
+        var now = DateTime.UtcNow;
+        if (!IsSlightlyOff(snap.FrameRect, target, tolerance) || !tw.MayStraighten(target, snap.FrameRect, now)) return false;
+        if (MouseButtonDown())
+        {
+            Schedule(hwnd, Trigger.Location); // vielleicht zieht der Benutzer gerade – nach dem Loslassen
+            return true;
+        }
+        tw.NoteStraightened(now);
+        var (docked, fixes, until) = (tw.AppDocked, tw.DockGuardFixes, tw.DockGuardUntil);
+        var f = snap.FrameRect;
+        DockInto(hwnd, snap, tw, area, zone, $"lag nicht genau an seinem Platz ({f.Width}×{f.Height} bei {f.Left},{f.Top})");
+        if (docked) (tw.DockGuardFixes, tw.DockGuardUntil) = (fixes, until);
+        return true;
+    }
+
+    /// <summary>
+    /// Bereich, an den ein nicht angedocktes Fenster mit allen vier Kanten bis auf <see cref="AlignTolerance"/> heranreicht,
+    /// ohne genau darauf zu liegen; -1 = keiner.
+    /// </summary>
+    internal static int AlignIndex(Rectangle frame, IReadOnlyList<Rectangle> areas)
+    {
+        for (int i = 0; i < areas.Count; i++)
+            if (IsSlightlyOff(frame, areas[i], AlignTolerance)) return i;
+        return -1;
+    }
+
+    /// <summary>
+    /// Fenster, das (fast) genau einen Bereich bzw. den ganzen Bildschirm ausfüllt, ohne dass die App es angedockt hat –
+    /// mit seiner angedockten Größe wieder aufgegangen oder nach einem Andocken durch Windows vom Programm verändert: genau
+    /// auf den Bereich setzen. Eine vom Benutzer am Rand gezogene Größe bleibt. Rückgabe: erledigt.
+    /// </summary>
+    private bool TryAlignToArea(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw)
+    {
+        var size = snap.FrameRect.Size;
+        var now = DateTime.UtcNow;
+        if (tw.AppDocked || tw.SizedByHand == size || tw.UserSize == size || _reopenChecks.ContainsKey(hwnd)) return false;
+        // Gerade aufgegangen: erst die Prüfung „neu geöffnet“ (sie kennt die gemerkte Anordnung).
+        if (now - tw.FirstSeen < NewWindowGrace || (!tw.ReopenScheduled && now - tw.FirstSeen < ReopenWindow)) return false;
+        if (tw.Dock is { } zone && FindMonitor(tw.DockMonitorId) is { } docked &&
+            string.Equals(docked.Whole.Key, physical.Key, StringComparison.OrdinalIgnoreCase) &&
+            TryStraighten(hwnd, snap, tw, docked, zone, AlignTolerance))
+        {
+            return true;
+        }
+        var areas = MonitorSplit.Parts(physical, SplitFor(physical));
+        if (areas.Count == 0) areas = [physical];
+        int index = AlignIndex(snap.FrameRect, areas.Select(a => a.WorkArea).ToList());
+        return index >= 0 && TryStraighten(hwnd, snap, tw, areas[index], DockZone.Full, AlignTolerance);
     }
 
     /// <summary>
@@ -2053,6 +2232,7 @@ internal sealed class WindowTracker : IDisposable
         {
             return false;
         }
+        if (!IsZoomed(hwnd) && IsNear(snap.FrameRect, zone.On(area.WorkArea), StraightenTolerance)) return false; // siehe TryStraighten
         int fixes = tw.DockGuardFixes + 1;
         var until = tw.DockGuardUntil;
         DockInto(hwnd, snap, tw, area, zone,

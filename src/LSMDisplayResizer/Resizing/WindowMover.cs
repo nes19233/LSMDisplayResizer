@@ -19,6 +19,9 @@ internal enum MoveOutcome
 
     /// <summary>Sonstiger Fehler.</summary>
     Failed,
+
+    /// <summary>Fenster wurde währenddessen geschlossen.</summary>
+    Gone,
 }
 
 internal readonly record struct MoveResult(MoveOutcome Outcome, Rectangle ActualFrame, int Win32Error);
@@ -56,7 +59,8 @@ internal static class WindowMover
 
         // Wechselt das Fenster dabei auf einen Monitor mit anderer Skalierung, passen DPI-fähige Programme ihre Größe
         // (WM_DPICHANGED) selbst an. Dann die Zielgröße einmal neu setzen – jetzt mit den Rändern der neuen Skalierung.
-        if (ok && IsClearlyDifferent(actual, targetFrame) && actual != frame)
+        // Schon bei einem Pixel: Nebeneinander angedockte Fenster würden sich sonst in der Mitte überlappen.
+        if (ok && actual != targetFrame && actual != frame)
         {
             Rectangle w2 = WindowInspector.GetWindowRectangle(hwnd);
             int l2 = actual.Left - w2.Left, t2 = actual.Top - w2.Top, r2 = w2.Right - actual.Right, b2 = w2.Bottom - actual.Bottom;
@@ -67,6 +71,8 @@ internal static class WindowMover
                 actual = WindowInspector.GetFrameBounds(hwnd);
             }
         }
+
+        if (!IsWindow(hwnd) || actual.Width <= 0 || actual.Height <= 0) return new MoveResult(MoveOutcome.Gone, actual, error);
 
         if (!ok)
         {
@@ -113,6 +119,37 @@ internal static class WindowMover
             }
         }
         return Move(hwnd, targetFrame);
+    }
+
+    /// <summary>
+    /// Setzt ein Fenster angedockt auf <paramref name="targetFrame"/>. Erzwingt das Programm eine eigene Größe (Mindestgröße,
+    /// ganze Textzeilen), bleibt es wenigstens am äußeren Rand von <paramref name="screen"/> bündig (siehe <see cref="Flush"/>).
+    /// </summary>
+    public static MoveResult Dock(IntPtr hwnd, Rectangle targetFrame, Rectangle screen)
+    {
+        var result = MoveNormal(hwnd, targetFrame);
+        // Auch ohne jede Wirkung (Win32Error 0): Hat es schon seine Mindestgröße, lässt es sich trotzdem noch verschieben.
+        bool answered = result.Outcome is MoveOutcome.Ok or MoveOutcome.Partial ||
+                        result is { Outcome: MoveOutcome.AccessDenied, Win32Error: 0 };
+        if (!answered || result.ActualFrame.Size == targetFrame.Size) return result;
+        var flush = Flush(targetFrame, result.ActualFrame.Size, screen);
+        if (flush == result.ActualFrame) return result;
+        var moved = Move(hwnd, flush);
+        return moved.Outcome is MoveOutcome.Ok or MoveOutcome.Partial ? moved : result;
+    }
+
+    /// <summary>
+    /// Lage für ein Fenster, das statt der Größe von <paramref name="target"/> seine eigene (<paramref name="actual"/>)
+    /// behält: Der Rand, der an der rechten bzw. unteren Kante des Bildschirms liegt, bleibt dort – sonst links bzw. oben.
+    /// </summary>
+    internal static Rectangle Flush(Rectangle target, Size actual, Rectangle screen)
+    {
+        bool toRight = target.Right == screen.Right && target.Left != screen.Left;
+        bool toBottom = target.Bottom == screen.Bottom && target.Top != screen.Top;
+        return new Rectangle(
+            toRight ? Math.Max(screen.Left, target.Right - actual.Width) : target.Left,
+            toBottom ? Math.Max(screen.Top, target.Bottom - actual.Height) : target.Top,
+            actual.Width, actual.Height);
     }
 
     private static bool IsClearlyDifferent(Rectangle a, Rectangle b, int tolerance = 2) =>

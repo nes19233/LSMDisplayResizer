@@ -66,10 +66,17 @@ Außerdem:
   - *Bildschirmfüllend*, ohne maximiert oder angedockt zu sein (so gehen manche Programme auf): füllt auch den neuen
     Monitor bzw. Bereich aus.
 - Von der App angedockte Fenster bleiben angedockt, bis man sie selbst mit der Maus verschiebt oder am Rand zieht –
-  passt ein Programm seine Größe von sich aus leicht an (z. B. nach einem Skalierungswechsel), wird das nie als freie Größe
-  gemerkt. Windows' eigenes Andocken per Tastenkombination auszulösen wäre unzuverlässig (nur für das Fenster im
-  Vordergrund, Tastendrücke könnten beim Tippen im falschen Fenster landen, immer 50 : 50), deshalb setzt die App die
-  Fenster selbst in den Bereich.
+  verändert ein Programm seine Größe von sich aus, wird das nie als freie Größe gemerkt.
+- **Angedockt wird aufs Pixel genau**, wie Windows es tut: Der linke Bereich endet, wo der rechte beginnt, dazwischen
+  schimmern nur die feinen, halb durchsichtigen Fensterränder. Liegt ein Fenster ein paar Pixel daneben (Chrome z. B.
+  wächst nach dem Andocken gern um 2–5 Pixel und ragt dann über die Mitte), rückt die App es sofort wieder gerade –
+  spätestens, wenn man es nach vorn holt. Das gilt auch für Programme, die mit ihrer angedockten Größe wieder aufgehen
+  (bis 16 Pixel), und für offene Fenster beim Start der App. Nicht korrigiert wird eine selbst am Rand gezogene Größe.
+  Verändert ein Programm sich jedes Mal gleich wieder, gibt die App nach drei Versuchen für fünf Minuten auf; lässt es
+  die genaue Größe gar nicht zu (Mindestgröße), bleibt es am äußeren Bildschirmrand bündig.
+- Windows' eigenes Andocken lässt sich nicht aus einem Programm heraus auslösen, dafür gibt es keine Schnittstelle. Bliebe
+  nur, Maus oder Tastatur nachzuahmen: Das nähme dem Benutzer den Mauszeiger weg, träfe nur das Fenster im Vordergrund, und
+  Tastendrücke könnten beim Tippen im falschen Fenster landen. Deshalb setzt die App die Fenster selbst in den Bereich.
 - **Gemerkte Fensteranordnung zurücksetzen** (Rechtsklick auf das Symbol oder Einstellungen → Allgemein): löscht alles
   Gemerkte und merkt sich die aktuelle Anordnung der offenen Fenster neu – z. B. wenn sich falsche Größen festgesetzt haben.
   Der vorherige Stand bleibt als `windows.json.bak`.
@@ -80,7 +87,7 @@ Außerdem:
 
 ### Diese Fenster werden nie angepasst
 
-- maximierte, minimierte und angedockte Fenster (angedockte werden nur an ihren Bereich zurückgesetzt, siehe oben)
+- maximierte, minimierte und angedockte Fenster (angedockte werden nur genau an ihren Bereich gesetzt, siehe oben)
 - Fenster, die die **volle Bildschirmhöhe** nutzen: Windows zieht angedockte Fenster (z. B. linke Bildschirmhälfte)
   oft nur auf volle Höhe, statt sie zu maximieren. Sie werden wie maximierte behandelt – ihre Größe wird nicht gemerkt,
   es gilt weiter die letzte normale Größe (abschaltbar unter Allgemein → Verhalten)
@@ -267,8 +274,8 @@ Tastatur/Programm, bevor geprüft wird.
   (siehe [Dateien](#dateien)). Abschaltbar unter Allgemein → Verhalten.
   Hinweis: Windows 11 hat unter *System → Anzeige → Mehrere Bildschirme* eine ähnliche Option („Fensterpositionen
   basierend auf der Monitorverbindung speichern“); beide stören sich nicht – die App rechnet danach wie beschrieben vom letzten nicht-maximierten Zustand aus um.
-- **Angedockte Fenster** ändert die App in ihrer Größe nicht; sie setzt sie nur nach einem Monitorwechsel in ihren
-  Bereich zurück. Von der App gesetzte Bereiche (Maximieren auf einen Bereich, Bild-neben-Bild ausgeschaltet) kennt
+- **Von Windows angedockte Fenster** ändert die App in ihrer Größe nicht; sie setzt sie nur nach einem Monitorwechsel in
+  ihren Bereich zurück. Von der App gesetzte Bereiche (Maximieren auf einen Bereich, Bild-neben-Bild ausgeschaltet) kennt
   Windows nicht als angedockt – die Andock-Hilfe von Windows (Snap Assist) bietet sie deshalb nicht an.
 - Im Modus *Prozentual* bewirkt das Tastenkürzel ohne passende feste Regel nur ein Einpassen in den Arbeitsbereich.
 - Fenster ohne veränderbaren Rahmen (z. B. feste Dialoge) werden nicht angepasst. Warum ein Fenster ignoriert wurde,
