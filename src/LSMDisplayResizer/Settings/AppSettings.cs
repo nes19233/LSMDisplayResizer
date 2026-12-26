@@ -16,7 +16,7 @@ internal sealed class AppSettings
 
     /// <summary>
     /// Prozentual: Seitenverhältnis des Fensters beibehalten – die Breite behält ihren Anteil an der Bildschirmbreite,
-    /// die Höhe folgt; nur wenn der Bildschirm nicht hoch genug ist, wird die Höhe gekürzt (<see cref="PercentHeightScaling"/>
+    /// die Höhe folgt; reicht der Platz nicht, wird das Fenster mit gleicher Form kleiner (<see cref="PercentHeightScaling"/>
     /// gilt dann nicht). Bei false: Breite voll proportional, nur die Höhe gedämpft.
     /// </summary>
     public bool PercentKeepAspectRatio { get; set; } = true;

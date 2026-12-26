@@ -56,6 +56,41 @@ internal static class SizeCalculator
     }
 
     /// <summary>
+    /// Ab diesem Anteil am Arbeitsbereich in beiden Richtungen steht ein Fenster nicht mehr deutlich frei – es liegt überall
+    /// nahe am Rand und zählt wie ein maximiertes.
+    /// </summary>
+    public const double FillingShare = 0.85;
+
+    /// <summary>So groß darf ein freies Fenster höchstens werden, das sonst nicht mehr deutlich frei stünde.</summary>
+    private const double ClearShare = 0.80;
+
+    /// <summary>
+    /// Ein umgerechnetes freies Fenster muss deutlich frei stehen: Reicht seine Höhe auf dem neuen Bildschirm (fast) von oben
+    /// bis unten oder füllt es ihn fast aus, wird es mit gleicher Form verkleinert. Was der Benutzer selbst so hoch gewählt
+    /// hatte (<paramref name="oldHeightShare"/>), bleibt so hoch.
+    /// </summary>
+    /// <param name="frame">Umgerechneter Rahmen, die Höhe evtl. schon auf den Bildschirm gekürzt.</param>
+    /// <param name="oldHeightShare">Anteil der Höhe am alten Arbeitsbereich.</param>
+    /// <param name="aspect">Gewünschtes Seitenverhältnis; null = das von <paramref name="frame"/>.</param>
+    /// <param name="keepPosition">Linke obere Ecke behalten, sonst die Mitte.</param>
+    public static Rectangle KeepClear(Rectangle frame, Rectangle work, double oldHeightShare, double? aspect, bool keepPosition)
+    {
+        if (work.Width <= 0 || work.Height <= 0 || frame.Width <= 0 || frame.Height <= 0) return frame;
+        double w = frame.Width, h = aspect is > 0 and var a ? Math.Max(w / a, frame.Height) : frame.Height;
+        double maxHeight = Math.Clamp(oldHeightShare, FillingShare, 1.0) * work.Height;
+        double f = h > maxHeight + 0.5 ? maxHeight / h : 1.0;
+        if (w * f >= FillingShare * work.Width && h * f >= FillingShare * work.Height)
+            f = Math.Max(ClearShare * work.Width / w, ClearShare * work.Height / h);
+        if (f >= 1.0) return frame;
+
+        var size = new Size(Round(w * f), Round(h * f));
+        var location = keepPosition
+            ? frame.Location
+            : new Point(frame.Left + (frame.Width - size.Width) / 2, frame.Top + (frame.Height - size.Height) / 2);
+        return ClampToWorkArea(new Rectangle(location, size), work);
+    }
+
+    /// <summary>
     /// Seitenverhältnis beibehalten: Die Breite behält ihren Anteil an der Breite des Arbeitsbereichs (60 % → 60 %), die
     /// Höhe ergibt sich aus dem Seitenverhältnis. Reicht die Höhe des Arbeitsbereichs nicht, wird nur die Höhe gekürzt.
     /// Unabhängig von der Anzeigeskalierung, da nur Anteile am selben Monitor verglichen werden. Hin und zurück ergibt

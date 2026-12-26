@@ -21,13 +21,16 @@ public class ExactDockTests
     [InlineData(1720, 0, 1725, 1394, 1)]  // rechts, ragt über den Bildschirmrand
     [InlineData(1718, 0, 1722, 1392, 1)]  // rechts, ragt über die Mitte
     [InlineData(1, 0, 1719, 1392, 0)]     // ein Pixel Lücke am Rand
-    [InlineData(0, 0, 1720, 1392, -1)]    // genau richtig: nichts zu tun
-    [InlineData(0, 0, 1740, 1392, -1)]    // so breit gewollt
-    [InlineData(0, 0, 1720, 1300, -1)]    // deutlich niedriger
+    [InlineData(0, 0, 1720, 1392, 0)]     // genau richtig
+    [InlineData(0, 0, 1740, 1392, 0)]     // etwas zu breit
+    [InlineData(0, 0, 1720, 1300, 0)]     // unten etwas frei
+    [InlineData(1820, 60, 1550, 1250, 1)] // rundum nur ein schmaler Rand
     [InlineData(300, 100, 1200, 900, -1)] // freies Fenster
+    [InlineData(860, 0, 1720, 1392, -1)]  // so groß wie ein Bereich, liegt aber quer über der Mitte
+    [InlineData(0, 0, 2100, 1392, -1)]    // deutlich breiter als der Bereich
     [InlineData(0, 0, 3440, 1392, -1)]    // über beide Bereiche
-    public void AlignIndex(int x, int y, int w, int h, int expected) =>
-        Assert.Equal(expected, WindowTracker.AlignIndex(new Rectangle(x, y, w, h), [Left, Right]));
+    public void FillIndex(int x, int y, int w, int h, int expected) =>
+        Assert.Equal(expected, WindowTracker.FillIndex(new Rectangle(x, y, w, h), [Left, Right]));
 
     [Fact]
     public void SlightlyOff_IsAnyPixelUpToTheTolerance()

@@ -19,9 +19,9 @@ resized by hand every time. LSM Display Resizer does that for you.
 - Two modes:
   - **Percentage** (default): size and position are transferred relative to the work area (screen without taskbar).
     By default the window keeps its **aspect ratio**: the width keeps its share of the screen width (60 % on monitor A
-    → 60 % on monitor B) and the height follows the window's shape. If the new screen is not tall enough, only the
-    height is shortened; on the next change the window gets its original shape back (as long as you don't resize it
-    yourself). Without that option: width as above, height damped (default 67 %; different display scaling is taken
+    → 60 % on monitor B) and the height follows the window's shape. If the new screen is not tall enough, the
+    window gets smaller while keeping its shape; back on the larger one it gets its old size again (as long as you don't
+    resize it yourself). Without that option: width as above, height damped (default 67 %; different display scaling is taken
     into account).
   - **Fixed rules**: a target size per program and monitor, in percent or pixels.
 - **Docking/undocking:** after Windows has rearranged the windows, the app adjusts each moved window as soon as it stops
@@ -66,9 +66,14 @@ resized by hand every time. LSM Display Resizer does that for you.
   thin, semi-transparent window borders let the background shine through. If a window is a few pixels off (Chrome, for
   example, tends to grow by 2–5 pixels after being snapped and then sticks out over the middle), the app straightens it
   right away – at the latest when you bring it to the front. The same goes for programs that reopen with their snapped
-  size (up to 16 pixels off) and for windows already open when the app starts. A size you set yourself by dragging an
-  edge is left alone. If a program changes itself back every time, the app gives up after three attempts for five minutes;
+  size and for windows already open when the app starts. If a program changes itself back every time, the app gives up after three attempts for five minutes;
   if it does not allow the exact size (minimum size), the window stays flush with the outer edge of the screen.
+- **A window only counts as free if it is clearly away from the edges.** If it covers at least 85 % of the width and 85 % of
+  the height of its screen or area, the app treats it like a maximized one: on a split monitor it is snapped exactly into
+  its area, otherwise it is maximized. This includes sizes you set by dragging an edge; only a window you deliberately drag
+  beyond its area stays that wide. Conversely, a free window moved to a smaller monitor is shrunk (keeping its shape) until
+  it is clearly free there – back on the larger one it gets its old size again. Dialogs without a maximize button are never
+  enlarged.
 - Windows offers no interface for programs to trigger its own snapping. That would only work by imitating the mouse or
   keyboard, which would take the pointer away from you, only affect the foreground window and could send keystrokes to the
   wrong window while you type – so the app places the windows itself.

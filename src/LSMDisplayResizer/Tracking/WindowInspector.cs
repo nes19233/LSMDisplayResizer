@@ -37,7 +37,8 @@ internal sealed record WindowSnapshot(
     string Title,
     string ClassName,
     Rectangle WindowRect,
-    Rectangle FrameRect)
+    Rectangle FrameRect,
+    bool CanMaximize = true)
 {
     public string Describe() =>
         string.IsNullOrWhiteSpace(Title) ? ProcessName : $"{ProcessName} \"{Shorten(Title, 60)}\"";
@@ -117,12 +118,13 @@ internal static class WindowInspector
         {
             // Minimiert: Rahmen = Lage beim Wiederherstellen (die echte Position liegt außerhalb des Bildschirms).
             if (GetNormalFrame(hwnd) is { } normal)
-                snapshot = new WindowSnapshot(hwnd, pid, processName, NativeMethods.GetWindowText(hwnd), className, normal, normal);
+                snapshot = new WindowSnapshot(hwnd, pid, processName, NativeMethods.GetWindowText(hwnd), className, normal, normal,
+                    (style & WS_MAXIMIZEBOX) != 0);
             return SkipReason.Minimized;
         }
 
         snapshot = new WindowSnapshot(hwnd, pid, processName, NativeMethods.GetWindowText(hwnd), className,
-            GetWindowRectangle(hwnd), GetFrameBounds(hwnd));
+            GetWindowRectangle(hwnd), GetFrameBounds(hwnd), (style & WS_MAXIMIZEBOX) != 0);
 
         if (IsZoomed(hwnd)) return SkipReason.Maximized;
         if (IsWindowArranged(hwnd)) return SkipReason.Arranged;

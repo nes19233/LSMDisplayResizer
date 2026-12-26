@@ -124,6 +124,26 @@ internal sealed class WindowTracker : IDisposable
         public void SeeTitle(WindowSnapshot snap)
         {
             if (!string.IsNullOrWhiteSpace(snap.Title)) Kind = TitleKind(snap.Title);
+            CanMaximize = snap.CanMaximize;
+        }
+
+        /// <summary>Fenster mit Maximieren-Schaltfläche – Dialoge ohne werden nie zum Ausfüllen vergrößert.</summary>
+        public bool CanMaximize = true;
+
+        /// <summary>
+        /// Eigentliche freie Größe, wenn die App sie auf diesem Bildschirm verkleinern musste, damit das Fenster deutlich frei
+        /// steht (siehe <see cref="SizeCalculator.KeepClear"/>). Gilt, solange das Fenster die verkleinerte Größe hat – zurück
+        /// auf dem alten Bildschirm bekommt es so wieder genau seine alte.
+        /// </summary>
+        public MonitorChange? Wanted =>
+            _wanted != null && Math.Abs(Frame.Width - _wantedFor.Width) <= 8 && Math.Abs(Frame.Height - _wantedFor.Height) <= 8 ? _wanted : null;
+        private MonitorChange? _wanted;
+        private Size _wantedFor;
+
+        public void KeepWanted(MonitorChange? wanted, Size actual)
+        {
+            (_wanted, _wantedFor) = (wanted, actual);
+            if (FrameIsFree) Free = Wanted ?? MonitorChange.Of(this);
         }
 
         /// <summary>
@@ -149,7 +169,7 @@ internal sealed class WindowTracker : IDisposable
             FrameIsLeftover = free == null && _filledSize.Width > 0 && SizeMatches(Frame.Size, _filledSize, Scale / _filledScale);
             bool isFree = free switch
             {
-                true => !FillsArea(Frame, WorkArea),
+                true => !FillsArea(Frame, WorkArea) && !(CanMaximize && HasFillingSize(Frame.Size, WorkArea.Size)),
                 false => false,
                 null => !FrameIsLeftover && IsFreeSize(Frame.Size, WorkArea, cutToHeight: Aspect != null),
             };
@@ -158,12 +178,12 @@ internal sealed class WindowTracker : IDisposable
                 FrameIsFree = true;
                 FreeIsOwn = true;
                 FreeAt = DateTime.UtcNow;
-                Free = MonitorChange.Of(this);
+                Free = Wanted ?? MonitorChange.Of(this);
                 return;
             }
             if (FreeIsProvisional) Free = null;
             FrameIsFree = false;
-            if (free != true && IsQuasiMaximized(Frame.Size, WorkArea)) (_filledSize, _filledScale) = (Frame.Size, Scale);
+            if (free != true && IsQuasiMaximized(Frame.Size, WorkArea, CanMaximize)) (_filledSize, _filledScale) = (Frame.Size, Scale);
         }
 
         /// <summary>Gemerkte Anordnung je Monitorkonstellation (Schlüssel: Geräte-IDs aller angeschlossenen Monitore).</summary>
@@ -213,10 +233,10 @@ internal sealed class WindowTracker : IDisposable
         public int DockGuardFixes;
 
         /// <summary>
-        /// Größe, die der Benutzer zuletzt am Rand gezogen hat – anders als <see cref="UserSize"/> auch bei Fenstern in voller
-        /// Höhe. So ein Fenster wird nie an den Bereich angeglichen (siehe <see cref="TryAlignToArea"/>).
+        /// Vom Benutzer am Rand bewusst über seinen Bereich hinaus gezogen (z. B. 55 : 45): bleibt so breit, siehe
+        /// <see cref="TryFillArea"/>.
         /// </summary>
-        public Size? SizedByHand;
+        public Size? WidenedByHand;
 
         /// <summary>Zuletzt gewünschte Lage und die, die das Programm stattdessen angenommen hat (Mindestgröße, ganze Zeilen).</summary>
         private Rectangle _refusedTarget, _refusedFrame;
@@ -315,6 +335,7 @@ internal sealed class WindowTracker : IDisposable
             Aspect = Aspect, _aspectFor = _aspectFor, Dock = Dock, DockMonitorId = DockMonitorId, DockFrame = DockFrame,
             AppDocked = AppDocked, Free = Free, FreeAt = FreeAt, FreeIsOwn = FreeIsOwn, FrameIsFree = FrameIsFree, Kind = Kind,
             FrameIsLeftover = FrameIsLeftover, _filledSize = _filledSize, _filledScale = _filledScale,
+            CanMaximize = CanMaximize, _wanted = _wanted, _wantedFor = _wantedFor,
         };
 
         /// <summary>
@@ -374,7 +395,7 @@ internal sealed class WindowTracker : IDisposable
         {
             Aspect = aspect is { } a && SizeCalculator.AspectDiffers(actual, a) ? a : null;
             _aspectFor = SizeCalculator.AspectOf(actual);
-            if (FrameIsFree) Free = MonitorChange.Of(this); // mit dem gewünschten Seitenverhältnis
+            if (FrameIsFree) Free = Wanted ?? MonitorChange.Of(this); // mit dem gewünschten Seitenverhältnis
         }
     }
 
@@ -491,8 +512,8 @@ internal sealed class WindowTracker : IDisposable
     private const int StraightenTolerance = 32;
 
     /// <summary>
-    /// Ebenso ein Fenster, das weder App noch Windows angedockt haben, das aber mit allen vier Kanten so nah an einem Bereich
-    /// liegt – z. B. ein Programm, das mit seiner angedockten Größe wieder aufging und dabei um ein paar Pixel danebenliegt.
+    /// So nah an einem Bereich ist ein Fenster, das weder App noch Windows angedockt haben, nur ungenau platziert – z. B. ein
+    /// Programm, das mit seiner angedockten Größe wieder aufging (siehe <see cref="TryFillArea"/>).
     /// </summary>
     private const int AlignTolerance = 16;
 
@@ -707,8 +728,10 @@ internal sealed class WindowTracker : IDisposable
                     break;
 
                 case EVENT_SYSTEM_FOREGROUND:
-                    // Angedocktes Fenster nach vorn geholt: bei der Gelegenheit prüfen, ob es noch genau an seinem Platz liegt.
-                    if (!_windows.TryGetValue(hwnd, out var front) || front is { AppDocked: true, InMoveSize: false })
+                    // Angedocktes oder fast füllendes Fenster nach vorn geholt: bei der Gelegenheit prüfen, ob es noch genau an
+                    // seinem Platz liegt.
+                    if (!_windows.TryGetValue(hwnd, out var front) ||
+                        (!front.InMoveSize && (front.AppDocked || (front.WasNormal && IsFilling(front.Frame, front.WorkArea)))))
                         Schedule(hwnd, Trigger.Foreground);
                     break;
 
@@ -805,7 +828,9 @@ internal sealed class WindowTracker : IDisposable
         var startArea = Reference(physical, snap.FrameRect);
         bool quasiDocked = reason == SkipReason.None && !tw.AppDocked && tearOff == null && _settings.Enabled &&
                            tw.UserSize != snap.FrameRect.Size &&
-                           (FillsArea(snap.FrameRect, startArea.WorkArea) || FillsArea(snap.FrameRect, physical.WorkArea));
+                           (FillsArea(snap.FrameRect, startArea.WorkArea) || FillsArea(snap.FrameRect, physical.WorkArea) ||
+                            (snap.CanMaximize && (HasFillingSize(snap.FrameRect.Size, startArea.WorkArea.Size) ||
+                                                  HasFillingSize(snap.FrameRect.Size, physical.WorkArea.Size))));
         tw.DragFromQuasiDock = quasiDocked;
         bool docked = reason == SkipReason.Arranged || (reason == SkipReason.None && tw.AppDocked) || quasiDocked;
         tw.DockedAtDragStart = docked ? snap.FrameRect : null;
@@ -931,6 +956,13 @@ internal sealed class WindowTracker : IDisposable
                 else DockInto(hwnd, snap, known, area, zone, "angedockt auf einen anderen Monitor verschoben");
                 return;
             }
+            // Daneben, aber noch lange nicht frei – nur ein paar Pixel (Chrome & Co. wachsen nach dem Andocken gern um 2–5 Pixel
+            // und ragen dann über die Mitte) oder immer noch fast so groß wie der Bereich: wieder genau an den Platz.
+            if (trigger != Trigger.Snapshot && known.Dock is { } place && FindMonitor(known.DockMonitorId) is { } placeArea &&
+                TryStraighten(hwnd, snap, known, placeArea, place, StraightenTolerance))
+            {
+                return;
+            }
             // Vom Programm oder einem anderen Werkzeug deutlich verändert – nicht nur ein paar Pixel, nicht vom Benutzer gezogen
             // und nicht kurz nach dem Andocken (das fängt TryKeepDock ab): nicht mehr angedockt. Das Fenster bleibt, wie es ist,
             // und gilt als frei – sonst hielte die App es weiter für angedockt und setzte es beim nächsten Wechsel zurück.
@@ -946,19 +978,9 @@ internal sealed class WindowTracker : IDisposable
                          $"verändert – gilt jetzt als freies Fenster auf {here.DisplayName}, unverändert");
                 return;
             }
-            // Nur ein paar Pixel daneben (Chrome & Co. wachsen nach dem Andocken gern um 2–5 Pixel und ragen dann über die Mitte):
-            // wieder genau an den Platz.
-            if (trigger != Trigger.Snapshot && known.Dock is { } place && FindMonitor(known.DockMonitorId) is { } placeArea &&
-                TryStraighten(hwnd, snap, known, placeArea, place, StraightenTolerance))
-            {
-                return;
-            }
             HandleSkipped(hwnd, SkipReason.Arranged, snap, trigger, appDocked: true);
             return;
         }
-
-        if (trigger == Trigger.Drag && known != null)
-            known.SizedByHand = IsResize(known.DragStartFrame, snap.FrameRect) ? snap.FrameRect.Size : known.SizedByHand;
 
         var monitor = Reference(physical, snap.FrameRect);
 
@@ -971,12 +993,34 @@ internal sealed class WindowTracker : IDisposable
         // Andocken, sondern eine unbrauchbare Wiederherstellungsgröße – siehe RestoreFreeSize.
         bool restoredFromMax = trigger == Trigger.Location && !Frozen && _windows.TryGetValue(hwnd, out var maxBefore) &&
                                maxBefore is { WasMaxOrMin: true, Last.Maximized: true } && DateTime.UtcNow >= maxBefore.SuppressUntil;
-        if (trigger != Trigger.Snapshot && !restoredElsewhere && !restoredFromMax && known != null &&
-            TryAlignToArea(hwnd, snap, physical, known))
+        // Aus dem Andocken durch Windows gelöst (Win+Pfeil nach unten), aber Windows gibt ihm eine Größe, mit der es den Bereich
+        // immer noch fast ausfüllt: ebenso eine unbrauchbare Wiederherstellungsgröße.
+        bool unsnapped = trigger == Trigger.Location && !Frozen && known is { AppDocked: false, WasMaxOrMin: false, Dock: not null } &&
+                         DateTime.UtcNow >= known.SuppressUntil && !IsNear(snap.FrameRect, known.DockFrame, StraightenTolerance) &&
+                         IsFilling(snap.FrameRect, monitor.WorkArea);
+        bool released = restoredFromMax || unsnapped;
+        // Per Tastatur (Win+Umschalt+Pfeil) oder vom Programm mit seiner freien Größe auf einen kleineren Monitor gebracht, den
+        // sie zufällig fast füllt: unten umrechnen, nicht maximieren.
+        bool carriedOver = trigger == Trigger.Location && !Frozen && known is { HasNormalFrame: true, FrameIsFree: true } &&
+                           !string.Equals(known.PhysicalId, physical.Key, StringComparison.OrdinalIgnoreCase) &&
+                           IsFilling(snap.FrameRect, monitor.WorkArea) &&
+                           SizeMatches(snap.FrameRect.Size, known.Frame.Size, known.Scale > 0 ? monitor.Scale / known.Scale : 1.0,
+                               monitor.WorkArea.Size);
+        if (trigger == Trigger.Drag && known != null && IsResize(known.DragStartFrame, snap.FrameRect))
+        {
+            known.WidenedByHand = MonitorSplit.Parts(physical, SplitFor(physical)).Any(p => IsFilling(snap.FrameRect, p.WorkArea) &&
+                Exceeds(snap.FrameRect, p.WorkArea)) ? snap.FrameRect.Size : null;
+        }
+        // Steht nicht deutlich frei: wie maximiert behandeln. Mit der Maus nur, wenn die Größe gezogen (oder das Fenster kaum
+        // bewegt) wurde – ein verschobenes bekommt weiter unten seine freie Größe.
+        bool keptPlace = trigger != Trigger.Drag || (known != null && (IsResize(known.DragStartFrame, snap.FrameRect) ||
+                                                                      IsNear(snap.FrameRect, known.DragStartFrame, 4)));
+        if (trigger != Trigger.Snapshot && keptPlace && !restoredElsewhere && !released && !carriedOver && known != null &&
+            TryFillArea(hwnd, snap, physical, known, trigger))
         {
             return;
         }
-        if (IsFullHeight(snap, monitor) && !restoredElsewhere && !restoredFromMax)
+        if (IsFullHeight(snap, monitor) && !restoredElsewhere && !released && !carriedOver)
         {
             HandleSkipped(hwnd, SkipReason.FullHeight, snap, trigger);
             return;
@@ -1037,13 +1081,13 @@ internal sealed class WindowTracker : IDisposable
         if (!monitorChanged || trigger is Trigger.Snapshot or Trigger.Shown or Trigger.Foreground)
         {
             bool restored = !tw.HasNormalFrame || tw.WasMaxOrMin;
-            var freeBefore = restoredFromMax ? FreeFor(tw) : null;
+            var freeBefore = released ? FreeFor(tw) : null;
             tw.Record(monitor, snap.FrameRect);
             RememberLayout(tw, monitor, maximized: false);
 
-            if (restoredFromMax && _settings.Enabled &&
+            if (released && _settings.Enabled &&
                 IsArrangedSize(snap.FrameRect.Size, monitor.WorkArea, physical.WorkArea, null) &&
-                RestoreFreeSize(snap, physical, tw, freeBefore))
+                RestoreFreeSize(snap, physical, tw, freeBefore, unsnapped ? "aus dem Andocken gelöst" : "aus dem Vollbild geholt"))
             {
                 return;
             }
@@ -1110,7 +1154,7 @@ internal sealed class WindowTracker : IDisposable
         bool byDrag, TrackedWindow tw, string note = "")
     {
         bool keepPosition = byDrag && _settings.KeepDropPositionOnDrag;
-        if (TargetFrame(window, previous, target, keepPosition) is not (Rectangle targetFrame, string how, var aspect))
+        if (TargetFrame(window, previous, target, keepPosition) is not (Rectangle targetFrame, string how, var aspect, var wanted))
         {
             Log.Info($"{window.Describe()}: keine Regel für {target.DisplayName} – unverändert");
             return;
@@ -1123,14 +1167,15 @@ internal sealed class WindowTracker : IDisposable
             targetFrame = DropFrame(window.FrameRect, targetFrame.Size, cursor, target.Whole.WorkArea);
         }
 
-        Apply(window, targetFrame, $"{previous.OldMonitorName} → {target.DisplayName}{note}", how, target, tw, aspect, previous.IsFree);
+        Apply(window, targetFrame, $"{previous.OldMonitorName} → {target.DisplayName}{note}", how, target, tw, aspect, previous.IsFree, wanted);
     }
 
     /// <summary>
     /// Zielrahmen auf <paramref name="target"/> ausgehend vom vorherigen Zustand; null = keine passende Regel.
-    /// Aspect = gewünschtes Seitenverhältnis, wenn es beibehalten wird (sonst null).
+    /// Aspect = gewünschtes Seitenverhältnis, wenn es beibehalten wird (sonst null). Wanted = eigentliche freie Größe, wenn das
+    /// Fenster hier kleiner werden musste (siehe <see cref="TrackedWindow.Wanted"/>).
     /// </summary>
-    private (Rectangle Frame, string How, double? Aspect)? TargetFrame(WindowSnapshot window, MonitorChange previous,
+    private (Rectangle Frame, string How, double? Aspect, MonitorChange? Wanted)? TargetFrame(WindowSnapshot window, MonitorChange previous,
         MonitorDescriptor target, bool keepPosition)
     {
         FixedRule? rule = _settings.Mode == ResizeMode.FixedRules
@@ -1139,20 +1184,35 @@ internal sealed class WindowTracker : IDisposable
 
         if (rule != null)
             return (SizeCalculator.FromRule(rule, previous.OldWorkArea, previous.OldFrame, target.WorkArea,
-                window.FrameRect, keepPosition), $"Regel {rule.Width:0.#} × {rule.Height:0.#} {rule.UnitText}", null);
+                window.FrameRect, keepPosition), $"Regel {rule.Width:0.#} × {rule.Height:0.#} {rule.UnitText}", null, null);
 
         if (_settings.Mode == ResizeMode.Percent || _settings.PercentFallbackWithoutRule)
         {
             double? aspect = _settings.PercentKeepAspectRatio ? previous.IntendedAspect : null;
-            var frame = SizeCalculator.Percent(previous.OldWorkArea, previous.OldFrame, target.WorkArea,
-                window.FrameRect, keepPosition, _settings.PercentHeightScaling / 100.0, previous.OldScale, target.Scale,
-                _settings.PercentKeepAspectRatio, aspect);
+            var (frame, wanted) = FreeFrame(previous, target, window.FrameRect, keepPosition, aspect);
             string how = _settings.Mode == ResizeMode.Percent ? "prozentual" : "prozentual, keine Regel";
-            if (aspect is { } a && SizeCalculator.AspectDiffers(frame.Size, a)) how += ", Höhe auf den Bildschirm gekürzt";
-            return (frame, how, aspect);
+            if (wanted != null) how += ", verkleinert, damit es deutlich frei steht";
+            else if (aspect is { } a && SizeCalculator.AspectDiffers(frame.Size, a)) how += ", Höhe auf den Bildschirm gekürzt";
+            return (frame, how, aspect, wanted);
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Freie Größe prozentual auf <paramref name="target"/> umgerechnet – immer so, dass das Fenster dort deutlich frei steht
+    /// (sonst hielte die App es gleich wieder für maximiert). Wanted = <paramref name="free"/>, wenn es dafür kleiner wurde.
+    /// </summary>
+    internal (Rectangle Frame, MonitorChange? Wanted) FreeFrame(MonitorChange free, MonitorDescriptor target, Rectangle current,
+        bool keepPosition, double? aspect)
+    {
+        var frame = SizeCalculator.Percent(free.OldWorkArea, free.OldFrame, target.WorkArea, current, keepPosition,
+            _settings.PercentHeightScaling / 100.0, free.OldScale, target.Scale, _settings.PercentKeepAspectRatio, aspect);
+        if (free.OldWorkArea.Height <= 0) return (frame, null);
+        // Von der App gekürzte Höhe (Aspect): keine Wahl des Benutzers.
+        double heightShare = free.Aspect != null ? 0 : (double)free.OldFrame.Height / free.OldWorkArea.Height;
+        var clear = SizeCalculator.KeepClear(frame, target.WorkArea, heightShare, aspect, keepPosition);
+        return clear.Size == frame.Size ? (frame, null) : (clear, free.IsFree ? free : null);
     }
 
     /// <summary>
@@ -1204,8 +1264,9 @@ internal sealed class WindowTracker : IDisposable
 
     /// <param name="aspect">Gewünschtes Seitenverhältnis (bei beibehaltenem Seitenverhältnis), siehe <see cref="TrackedWindow.KeepAspect"/>.</param>
     /// <param name="fromFree">Aus einer wirklich freien Größe umgerechnet – das Ergebnis ist dann auch eine.</param>
+    /// <param name="wanted">Eigentliche freie Größe, siehe <see cref="TrackedWindow.Wanted"/>.</param>
     private void Apply(WindowSnapshot window, Rectangle targetFrame, string context, string how,
-        MonitorDescriptor monitor, TrackedWindow? tw, double? aspect = null, bool fromFree = false)
+        MonitorDescriptor monitor, TrackedWindow? tw, double? aspect = null, bool fromFree = false, MonitorChange? wanted = null)
     {
         bool? free = fromFree && _settings.Mode == ResizeMode.Percent ? true : null; // eine feste Regel kann alles ergeben
         string sizes = $"{window.FrameRect.Width}×{window.FrameRect.Height} → {targetFrame.Width}×{targetFrame.Height}";
@@ -1215,6 +1276,7 @@ internal sealed class WindowTracker : IDisposable
             {
                 tw.Record(monitor, targetFrame, free);
                 tw.KeepAspect(aspect, targetFrame.Size);
+                tw.KeepWanted(wanted, targetFrame.Size);
                 RememberLayout(tw, monitor, maximized: false);
             }
             Log.Info($"{window.Describe()}: {context}; Größe passt bereits ({how})");
@@ -1232,6 +1294,7 @@ internal sealed class WindowTracker : IDisposable
             {
                 tw.Record(monitor, result.ActualFrame, result.Outcome == MoveOutcome.Ok ? free : null);
                 tw.KeepAspect(aspect, result.ActualFrame.Size);
+                tw.KeepWanted(wanted, result.ActualFrame.Size);
                 RememberLayout(tw, monitor, maximized: false);
             }
         }
@@ -1360,9 +1423,10 @@ internal sealed class WindowTracker : IDisposable
     }
 
     /// <summary>
-    /// Beim Start der App (z. B. nach einem Update) schon offenes Fenster: nicht umräumen (nur ein angedocktes, das ein paar
-    /// Pixel danebenliegt, gerade rücken), aber das Gedächtnis des Programms übernehmen – die gemerkten Anordnungen je Konstellation und, liegt es genau so wie von der App angedockt (in einem
-    /// Bereich eines geteilten Monitors oder wie in dieser Konstellation gemerkt), den angedockten Zustand samt freier Größe.
+    /// Beim Start der App (z. B. nach einem Update) schon offenes Fenster: nicht umräumen (nur eines, das seinen Platz fast
+    /// ausfüllt, genau darauf setzen), aber das Gedächtnis des Programms übernehmen – die gemerkten Anordnungen je Konstellation
+    /// und, liegt es so wie von der App angedockt (in einem Bereich eines geteilten Monitors oder wie in dieser Konstellation
+    /// gemerkt), den angedockten Zustand samt freier Größe.
     /// Sonst wäre ein angedocktes Fenster nach jedem Neustart der App nur noch ein freies Fenster in Bereichsgröße, und beim
     /// nächsten Monitorwechsel ginge die Anordnung verloren.
     /// </summary>
@@ -1387,7 +1451,17 @@ internal sealed class WindowTracker : IDisposable
         }
         else
         {
-            area = MonitorSplit.Parts(physical, SplitFor(physical)).FirstOrDefault(p => FillsArea(frame, p.WorkArea));
+            var parts = MonitorSplit.Parts(physical, SplitFor(physical));
+            // Die Lage zählt mit: Bei 50 : 50 sind beide Bereiche gleich groß.
+            area = parts.FirstOrDefault(p => Covers(frame, p.WorkArea) &&
+                                             (FillsArea(frame, p.WorkArea) ||
+                                              (snap.CanMaximize && !HasFixedSize(snap, p) && IsFilling(frame, p.WorkArea))));
+            if (parts.Count == 0 && snap.CanMaximize && IsFilling(frame, physical.WorkArea))
+            {
+                tw.UseFree(RememberedFree(tw));
+                TryFillArea(hwnd, snap, physical, tw, Trigger.Snapshot);
+                return;
+            }
         }
         if (area == null) return;
 
@@ -1398,13 +1472,8 @@ internal sealed class WindowTracker : IDisposable
         tw.SetDock(area, zone, frame, appDocked: true);
         RememberLayout(tw, area, maximized: false, zone);
         Log.Info($"{snap.Describe()}: beim Start angedockt vorgefunden auf {area.DisplayName} ({zone})");
-        // Vom Benutzer dort zuletzt frei aufgestellt: könnte seine eigene, fast gleiche Größe sein – so lassen.
-        if (!WasSetFreeHere(closed)) TryStraighten(hwnd, snap, tw, area, zone, AlignTolerance);
+        TryStraighten(hwnd, snap, tw, area, zone, StraightenTolerance);
     }
-
-    /// <summary>Hatte der Benutzer das geschlossene Fenster in dieser Monitorkonstellation zuletzt selbst frei aufgestellt?</summary>
-    private bool WasSetFreeHere(ClosedWindow? closed) =>
-        closed != null && closed.Layouts.TryGetValue(CurrentConfigKey(), out var last) && last is { IsArranged: false, UserFree: true };
 
     /// <summary>
     /// Neues Fenster eines Programms, dessen Fenster zuvor geschlossen wurde: nach der Schonfrist prüfen, ob es mit der
@@ -1462,7 +1531,7 @@ internal sealed class WindowTracker : IDisposable
                     MaximizedOpenIntoArea(hwnd, snap, screen, tw, "neu geöffnet, maximiert aufgegangen");
                     return;
                 }
-                if (reason == SkipReason.None && TryAlignToArea(hwnd, snap, screen, tw)) return;
+                if (reason == SkipReason.None && TryFillArea(hwnd, snap, screen, tw, Trigger.Snapshot)) return;
                 if (reason != SkipReason.None || IsFullHeight(snap, screen)) return;
                 FitAcrossSplit(hwnd, snap, screen, tw, null);
                 return;
@@ -1479,22 +1548,29 @@ internal sealed class WindowTracker : IDisposable
             // Angedockt oder maximiert geschlossen (z. B. beim Herunterfahren): an den entsprechenden Platz – vor der Prüfung
             // auf volle Höhe, denn angedockte Fenster gehen meist mit der angedockten Größe als normale Fenster wieder auf.
             if (TryReopenArranged(hwnd, snap, reason, physical, tw, closed)) return;
-            if (reason == SkipReason.None && !WasSetFreeHere(closed) && TryAlignToArea(hwnd, snap, physical, tw)) return;
-            if (reason != SkipReason.None || IsFullHeight(snap, physical)) return;
-            if (FitAcrossSplit(hwnd, snap, physical, tw, closed)) return;
             var monitor = Reference(physical, snap.FrameRect);
-
             bool otherMonitor = !string.Equals(closed.MonitorId, monitor.Key, StringComparison.OrdinalIgnoreCase);
-            if ((!otherMonitor && closed.WorkArea == monitor.WorkArea) ||
-                MonitorSplit.IsSameScreen(closed.MonitorId, closed.WorkArea, monitor, SplitFor(monitor)))
+            bool sameScreen = (!otherMonitor && closed.WorkArea == monitor.WorkArea) ||
+                              MonitorSplit.IsSameScreen(closed.MonitorId, closed.WorkArea, monitor, SplitFor(monitor));
+            bool sameSize = SizeMatches(snap.FrameRect.Size, closed.Frame.Size, closed.Scale > 0 ? monitor.Scale / closed.Scale : 1.0,
+                monitor.WorkArea.Size);
+            bool wasFree = IsRememberedFree(tw.Identity, closed.Frame.Size, closed.WorkArea) ||
+                           IsFreeSize(closed.Frame.Size, closed.WorkArea, cutToHeight: closed.Aspect != null);
+            // Steht nicht deutlich frei: wie maximiert – außer es ist die freie Größe von einem anderen (größeren) Monitor, die
+            // hier nur zufällig fast den Bildschirm füllt. Die wird unten umgerechnet.
+            bool oversized = wasFree && !sameScreen && sameSize && IsFilling(snap.FrameRect, monitor.WorkArea);
+            if (reason == SkipReason.None && !oversized && TryFillArea(hwnd, snap, physical, tw, Trigger.Snapshot)) return;
+            if (reason != SkipReason.None || (IsFullHeight(snap, physical) && !oversized)) return;
+            if (FitAcrossSplit(hwnd, snap, physical, tw, closed)) return;
+
+            if (sameScreen)
             {
                 // Gleicher Monitor wie beim Schließen – das Programm hat seine Größe selbst richtig wiederhergestellt.
                 Log.Debug($"{snap.Describe()}: neu geöffnet auf {monitor.DisplayName}, dort zuletzt geschlossen – unverändert");
                 return;
             }
 
-            if (!SizeMatches(snap.FrameRect.Size, closed.Frame.Size, closed.Scale > 0 ? monitor.Scale / closed.Scale : 1.0,
-                    monitor.WorkArea.Size))
+            if (!sameSize)
             {
                 Log.Debug($"{snap.Describe()}: neu geöffnet auf {monitor.DisplayName}, Größe {snap.FrameRect.Width}×{snap.FrameRect.Height} " +
                           $"passt nicht zum geschlossenen Fenster ({closed.Frame.Width}×{closed.Frame.Height})");
@@ -1507,13 +1583,11 @@ internal sealed class WindowTracker : IDisposable
                 return;
             }
 
-            bool wasFree = IsRememberedFree(tw.Identity, closed.Frame.Size, closed.WorkArea) ||
-                           IsFreeSize(closed.Frame.Size, closed.WorkArea, cutToHeight: closed.Aspect != null);
             var previous = new MonitorChange(closed.MonitorName, closed.WorkArea, closed.Frame, closed.Scale, closed.Aspect,
                 closed.IsWholeWide, wasFree);
             var target = ConversionTarget(monitor, previous, snap.FrameRect);
             // Bildschirmfüllend geschlossen und mit dieser Größe wieder aufgegangen: füllt auch hier den Bildschirm bzw. Bereich.
-            if (!wasFree && IsQuasiMaximized(closed.Frame.Size, closed.WorkArea) &&
+            if (!wasFree && IsQuasiMaximized(closed.Frame.Size, closed.WorkArea, tw.CanMaximize) &&
                 FillTarget(hwnd, snap, tw, target, $"neu geöffnet, füllte beim Schließen {closed.MonitorName} aus"))
             {
                 return;
@@ -1556,9 +1630,9 @@ internal sealed class WindowTracker : IDisposable
             new Point(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2), split);
         string context = $"neu geöffnet über beide Bereiche von {physical.DisplayName}";
         if (free is { } previous &&
-            TargetFrame(snap, previous, target, keepPosition: closed == null) is (Rectangle targetFrame, string how, var aspect))
+            TargetFrame(snap, previous, target, keepPosition: closed == null) is (Rectangle targetFrame, string how, var aspect, var wanted))
         {
-            Apply(snap, targetFrame, context, how + ", gemerkte freie Größe", target, tw, aspect, fromFree: true);
+            Apply(snap, targetFrame, context, how + ", gemerkte freie Größe", target, tw, aspect, fromFree: true, wanted);
             return true;
         }
 
@@ -1566,7 +1640,8 @@ internal sealed class WindowTracker : IDisposable
         var work = target.WorkArea;
         double f = Math.Min(1.0, Math.Min(work.Width * 0.9 / frame.Width, work.Height * 0.9 / frame.Height));
         var size = new Size((int)Math.Round(frame.Width * f), (int)Math.Round(frame.Height * f));
-        var fitted = SizeCalculator.ClampToWorkArea(new Rectangle(frame.Location, size), work);
+        var fitted = SizeCalculator.KeepClear(SizeCalculator.ClampToWorkArea(new Rectangle(frame.Location, size), work), work,
+            oldHeightShare: 0, aspect: null, keepPosition: true);
         Apply(snap, fitted, context, "mit gleicher Form in den Bereich geholt", target, tw,
             _settings.PercentKeepAspectRatio ? SizeCalculator.AspectOf(frame.Size) : null);
         return true;
@@ -1770,11 +1845,13 @@ internal sealed class WindowTracker : IDisposable
             }
             var monitor = Reference(physical, snap.FrameRect);
             // Volle Höhe: angedockt lassen – außer das Fenster war vorher normal und erst Windows hat es beim Umräumen
-            // auf die Höhe des (kleineren) Bildschirms gestaucht.
-            bool squeezed = IsFullHeight(snap, monitor) && tw is { WasNormal: true, HasNormalFrame: true };
+            // auf die Höhe des (kleineren) Bildschirms gestaucht. Ebenso, wenn es vorher deutlich frei stand und jetzt fast füllt.
+            bool filling = snap.CanMaximize && IsFilling(snap.FrameRect, monitor.WorkArea);
+            bool squeezed = tw is { WasNormal: true, HasNormalFrame: true } &&
+                            (IsFullHeight(snap, monitor) || (filling && tw.FrameIsFree));
             if (IsFullHeight(snap, monitor) && !squeezed)
             {
-                if (adjust && tw != null && TryAlignToArea(hwnd, snap, physical, tw)) return true;
+                if (adjust && tw != null && TryFillArea(hwnd, snap, physical, tw, Trigger.Snapshot)) return true;
                 HandleSkipped(hwnd, SkipReason.FullHeight, snap, Trigger.Snapshot);
                 return false;
             }
@@ -1793,9 +1870,10 @@ internal sealed class WindowTracker : IDisposable
                 {
                     // Zurück auf demselben Monitor, aber von Windows gestaucht: alte Größe wiederherstellen.
                     Apply(snap, tw.Frame, $"zurück auf {monitor.DisplayName}", "Größe von vor der Anzeigeänderung", monitor, tw,
-                        tw.Aspect, tw.FrameIsFree);
+                        tw.Aspect, tw.FrameIsFree, tw.Wanted);
                     return true;
                 }
+                if (adjust && filling && TryFillArea(hwnd, snap, physical, tw, Trigger.Snapshot)) return true;
                 tw.Record(monitor, snap.FrameRect);
                 RememberLayout(tw, monitor, maximized: false);
                 return false;
@@ -1929,10 +2007,11 @@ internal sealed class WindowTracker : IDisposable
             restored = true;
             return true;
         }
-        if (TargetFrame(snap, previous, target, keepPosition: false) is not (Rectangle targetFrame, string how, var aspect)) return false;
+        if (TargetFrame(snap, previous, target, keepPosition: false) is not (Rectangle targetFrame, string how, var aspect, var wanted))
+            return false;
 
         Apply(snap, targetFrame, $"{previous.OldMonitorName} → {target.DisplayName} (gemerkter Monitor dieser Konstellation)",
-            how, target, tw, aspect, previous.IsFree);
+            how, target, tw, aspect, previous.IsFree, wanted);
         restored = true;
         return true;
     }
@@ -2129,15 +2208,25 @@ internal sealed class WindowTracker : IDisposable
         frame != target && IsNear(frame, target, tolerance);
 
     /// <summary>
-    /// Angedocktes Fenster liegt ein paar Pixel neben seinem Platz: wieder genau dorthin. Nicht, solange der Benutzer es
-    /// bewegt, und nicht endlos gegen ein Programm, das seine Größe selbst bestimmt. Rückgabe: erledigt.
+    /// Liegt ein angedocktes Fenster neben seinem Platz, ohne deutlich frei zu stehen – höchstens <paramref name="tolerance"/>
+    /// Pixel daneben oder (füllt es einen ganzen Bereich) immer noch fast so groß wie der Bereich?
+    /// </summary>
+    internal static bool IsMisplaced(Rectangle frame, DockZone zone, Rectangle work, int tolerance)
+    {
+        var target = zone.On(work);
+        return IsSlightlyOff(frame, target, tolerance) || (frame != target && zone.IsFull && IsFilling(frame, work));
+    }
+
+    /// <summary>
+    /// Angedocktes Fenster liegt neben seinem Platz (siehe <see cref="IsMisplaced"/>): wieder genau dorthin. Nicht, solange der
+    /// Benutzer es bewegt, und nicht endlos gegen ein Programm, das seine Größe selbst bestimmt. Rückgabe: erledigt.
     /// </summary>
     private bool TryStraighten(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, MonitorDescriptor area, DockZone zone, int tolerance)
     {
         if (Frozen || !_settings.Enabled || tw.InMoveSize || IsZoomed(hwnd)) return false;
         var target = zone.On(area.WorkArea);
         var now = DateTime.UtcNow;
-        if (!IsSlightlyOff(snap.FrameRect, target, tolerance) || !tw.MayStraighten(target, snap.FrameRect, now)) return false;
+        if (!IsMisplaced(snap.FrameRect, zone, area.WorkArea, tolerance) || !tw.MayStraighten(target, snap.FrameRect, now)) return false;
         if (MouseButtonDown())
         {
             Schedule(hwnd, Trigger.Location); // vielleicht zieht der Benutzer gerade – nach dem Loslassen
@@ -2151,39 +2240,61 @@ internal sealed class WindowTracker : IDisposable
         return true;
     }
 
-    /// <summary>
-    /// Bereich, an den ein nicht angedocktes Fenster mit allen vier Kanten bis auf <see cref="AlignTolerance"/> heranreicht,
-    /// ohne genau darauf zu liegen; -1 = keiner.
-    /// </summary>
-    internal static int AlignIndex(Rectangle frame, IReadOnlyList<Rectangle> areas)
+    /// <summary>Bereich, den das Fenster (fast) ausfüllt (siehe <see cref="IsFilling"/>); -1 = keiner, es steht deutlich frei.</summary>
+    internal static int FillIndex(Rectangle frame, IReadOnlyList<Rectangle> areas)
     {
         for (int i = 0; i < areas.Count; i++)
-            if (IsSlightlyOff(frame, areas[i], AlignTolerance)) return i;
+            if (IsFilling(frame, areas[i])) return i;
         return -1;
     }
 
     /// <summary>
-    /// Fenster, das (fast) genau einen Bereich bzw. den ganzen Bildschirm ausfüllt, ohne dass die App es angedockt hat –
-    /// mit seiner angedockten Größe wieder aufgegangen oder nach einem Andocken durch Windows vom Programm verändert: genau
-    /// auf den Bereich setzen. Eine vom Benutzer am Rand gezogene Größe bleibt. Rückgabe: erledigt.
+    /// Frei ist ein Fenster nur, wenn es deutlich von den Rändern entfernt liegt. Eines, das einen Bereich bzw. den ganzen
+    /// Bildschirm fast ausfüllt, wird wie ein maximiertes behandelt und genau eingepasst: in einen Bereich angedockt, auf einem
+    /// ungeteilten Monitor maximiert (im Hintergrund nur auf dessen Größe gesetzt). So gehen Programme auf, die sich nur ihre angedockte Größe merken; auch wer ein Fenster
+    /// am Rand so groß zieht, will es füllend. Seine letzte freie Größe bleibt für später gemerkt. Rückgabe: erledigt.
     /// </summary>
-    private bool TryAlignToArea(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw)
+    private bool TryFillArea(IntPtr hwnd, WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, Trigger trigger)
     {
-        var size = snap.FrameRect.Size;
+        if (tw.AppDocked || Frozen || !_settings.Enabled || tw.InMoveSize || IsZoomed(hwnd) || _reopenChecks.ContainsKey(hwnd)) return false;
         var now = DateTime.UtcNow;
-        if (tw.AppDocked || tw.SizedByHand == size || tw.UserSize == size || _reopenChecks.ContainsKey(hwnd)) return false;
         // Gerade aufgegangen: erst die Prüfung „neu geöffnet“ (sie kennt die gemerkte Anordnung).
         if (now - tw.FirstSeen < NewWindowGrace || (!tw.ReopenScheduled && now - tw.FirstSeen < ReopenWindow)) return false;
-        if (tw.Dock is { } zone && FindMonitor(tw.DockMonitorId) is { } docked &&
+        // Von Windows angedockt, vom Programm danach leicht verändert (z. B. ein Viertel): zurück an diesen Platz.
+        if (tw.Dock is { } zone && FindMonitor(tw.DockMonitorId) is { } docked && !HasFixedSize(snap, docked) &&
             string.Equals(docked.Whole.Key, physical.Key, StringComparison.OrdinalIgnoreCase) &&
+            IsSlightlyOff(snap.FrameRect, zone.On(docked.WorkArea), AlignTolerance) &&
             TryStraighten(hwnd, snap, tw, docked, zone, AlignTolerance))
         {
             return true;
         }
-        var areas = MonitorSplit.Parts(physical, SplitFor(physical));
-        if (areas.Count == 0) areas = [physical];
-        int index = AlignIndex(snap.FrameRect, areas.Select(a => a.WorkArea).ToList());
-        return index >= 0 && TryStraighten(hwnd, snap, tw, areas[index], DockZone.Full, AlignTolerance);
+
+        bool widened = tw.WidenedByHand == snap.FrameRect.Size;
+        List<MonitorDescriptor> areas = [.. MonitorSplit.Parts(physical, SplitFor(physical))];
+        // Über beide Bereiche nur, wenn der Benutzer es selbst so groß gezogen hat – sonst siehe FitAcrossSplit.
+        if (areas.Count == 0 || trigger == Trigger.Drag) areas.Add(physical);
+        if (widened) areas.RemoveAll(a => a.IsPart);
+        int index = FillIndex(snap.FrameRect, areas.Select(a => a.WorkArea).ToList());
+        if (index < 0) return false;
+        var area = areas[index];
+        var (frame, work) = (snap.FrameRect, area.WorkArea);
+        bool near = IsNear(frame, work, AlignTolerance);
+        if (HasFixedSize(snap, area) || (!near && !snap.CanMaximize) || !tw.MayStraighten(work, frame, now)) return false;
+        if (MouseButtonDown())
+        {
+            Schedule(hwnd, Trigger.Location); // vielleicht zieht der Benutzer gerade – nach dem Loslassen
+            return true;
+        }
+
+        tw.SeeTitle(snap);
+        if (frame != work) tw.NoteStraightened(now);
+        string context = near
+            ? $"lag nicht genau an seinem Platz ({frame.Width}×{frame.Height} bei {frame.Left},{frame.Top})"
+            : $"steht nicht deutlich frei ({frame.Width}×{frame.Height} von {work.Width}×{work.Height})";
+        // Maximieren holte ein Fenster im Hintergrund nach vorn: das nur genau auf die Größe des Bildschirms setzen.
+        if (area.IsPart || !snap.CanMaximize || GetForegroundWindow() != hwnd || !MaximizeOn(hwnd, snap, tw, area, context))
+            DockInto(hwnd, snap, tw, area, DockZone.Full, context);
+        return true;
     }
 
     /// <summary>
@@ -2232,7 +2343,7 @@ internal sealed class WindowTracker : IDisposable
         {
             return false;
         }
-        if (!IsZoomed(hwnd) && IsNear(snap.FrameRect, zone.On(area.WorkArea), StraightenTolerance)) return false; // siehe TryStraighten
+        if (!IsZoomed(hwnd) && IsMisplaced(snap.FrameRect, zone, area.WorkArea, StraightenTolerance)) return false; // siehe TryStraighten
         int fixes = tw.DockGuardFixes + 1;
         var until = tw.DockGuardUntil;
         DockInto(hwnd, snap, tw, area, zone,
@@ -2262,10 +2373,9 @@ internal sealed class WindowTracker : IDisposable
             var center = new Point(target.WorkArea.Left + (int)(relX * target.WorkArea.Width), target.WorkArea.Top);
             area = MonitorSplit.AreaFor(target, known.WholeWide, center, SplitFor(target));
         }
-        Rectangle normal = free is { } f
-            ? SizeCalculator.Percent(f.OldWorkArea, f.OldFrame, area.WorkArea, f.OldFrame, keepCurrentPosition: false,
-                _settings.PercentHeightScaling / 100.0, f.OldScale, area.Scale, _settings.PercentKeepAspectRatio, normalAspect)
-            : DefaultFreeFrame(area.WorkArea);
+        var (normal, wanted) = free is { } f
+            ? FreeFrame(f, area, f.OldFrame, keepPosition: false, normalAspect)
+            : (DefaultFreeFrame(area.WorkArea), null);
 
         tw.SuppressUntil = DateTime.UtcNow + TimeSpan.FromSeconds(2);
         bool ok = WindowMover.MoveMaximized(hwnd, normal);
@@ -2278,6 +2388,7 @@ internal sealed class WindowTracker : IDisposable
         // Ohne bekannte freie Größe ist die übliche nur ein Vorschlag für Windows – nie als Größe des Fensters merken.
         tw.Record(area, normal, free: free != null);
         tw.KeepAspect(normalAspect, normal.Size);
+        tw.KeepWanted(wanted, normal.Size);
         tw.WasNormal = false;
         RememberLayout(tw, target.Whole, maximized: true, own: true);
         Log.Info($"{snap.Describe()}: {context}; maximiert auf {target.Whole.DisplayName}");
@@ -2534,7 +2645,34 @@ internal sealed class WindowTracker : IDisposable
 
     /// <summary>Füllt der Rahmen den Arbeitsbereich fast ganz aus (je mindestens 85 %)?</summary>
     internal static bool NearlyFills(Rectangle frame, Rectangle work) =>
-        work.Width > 0 && work.Height > 0 && frame.Width >= work.Width * 0.85 && frame.Height >= work.Height * 0.85;
+        work.Width > 0 && work.Height > 0 && frame.Width >= work.Width * SizeCalculator.FillingShare &&
+        frame.Height >= work.Height * SizeCalculator.FillingShare;
+
+    /// <summary>
+    /// Größe zwischen 85 % und 115 % des Arbeitsbereichs, in beiden Richtungen: weder deutlich kleiner (frei) noch bewusst
+    /// größer (über den Bereich hinaus).
+    /// </summary>
+    internal static bool HasFillingSize(Size size, Size work) =>
+        work.Width > 0 && work.Height > 0 &&
+        size.Width >= work.Width * SizeCalculator.FillingShare && size.Width <= work.Width * (2 - SizeCalculator.FillingShare) &&
+        size.Height >= work.Height * SizeCalculator.FillingShare && size.Height <= work.Height * (2 - SizeCalculator.FillingShare);
+
+    /// <summary>Deutlich breiter oder höher als der Arbeitsbereich, nicht nur ungenau platziert.</summary>
+    internal static bool Exceeds(Rectangle frame, Rectangle work) =>
+        frame.Width > work.Width + StraightenTolerance || frame.Height > work.Height + StraightenTolerance;
+
+    /// <summary>Liegt der Rahmen überwiegend auf diesem Arbeitsbereich (verdeckt je mindestens 70 % seiner Breite und Höhe)?</summary>
+    internal static bool Covers(Rectangle frame, Rectangle work)
+    {
+        var common = Rectangle.Intersect(frame, work);
+        return common.Width >= work.Width * 0.7 && common.Height >= work.Height * 0.7;
+    }
+
+    /// <summary>
+    /// Steht das Fenster auf diesem Bildschirm bzw. Bereich nicht deutlich frei? Dann ist es wie ein maximiertes zu behandeln –
+    /// ein freies Fenster liegt deutlich von den Rändern entfernt.
+    /// </summary>
+    internal static bool IsFilling(Rectangle frame, Rectangle work) => HasFillingSize(frame.Size, work.Size) && Covers(frame, work);
 
     /// <summary>
     /// Hat ein normales Fenster praktisch die Größe des Arbeitsbereichs (je mindestens 95 %, höchstens etwas größer)? So
@@ -2712,7 +2850,7 @@ internal sealed class WindowTracker : IDisposable
         var target = MonitorSplit.AreaFor(physical, free?.WholeWide ?? false, point, SplitFor(physical));
         // Gemerkt ist nur eine Bildschirmgröße (z. B. mit der angedockten Größe aufgegangen): übliche freie Größe.
         var previous = free ?? DefaultFree(target);
-        if (TargetFrame(snap, previous, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
+        if (TargetFrame(snap, previous, target, keepPosition: true) is not (Rectangle frame, string how, var aspect, var wanted)) return false;
         if (free == null) how += ", übliche Fenstergröße 16:10 (keine freie Größe gemerkt)";
 
         // Das Fenster bleibt, wo der Benutzer es losgelassen hat: Mauszeiger an derselben relativen Stelle der Titelleiste
@@ -2720,7 +2858,7 @@ internal sealed class WindowTracker : IDisposable
         // würde ein Fenster, das über den Teiler ragt, in die Hälfte unter dem Mauszeiger geschoben.
         frame = DropFrame(snap.FrameRect, frame.Size, hasCursor ? new Point(cursor.X, cursor.Y) : null, target.Whole.WorkArea);
 
-        Apply(snap, frame, $"aus dem angedockten Bereich gezogen auf {target.DisplayName}", how, target, tw, aspect, previous.IsFree);
+        Apply(snap, frame, $"aus dem angedockten Bereich gezogen auf {target.DisplayName}", how, target, tw, aspect, previous.IsFree, wanted);
         return true;
     }
 
@@ -2792,6 +2930,7 @@ internal sealed class WindowTracker : IDisposable
     internal static MonitorChange Basis(TrackedWindow tw, MonitorChange? remembered)
     {
         var own = MonitorChange.Of(tw);
+        if (tw.FrameIsFree && tw.Wanted is { } wanted) return wanted with { OldMonitorName = own.OldMonitorName };
         if (tw.FrameIsFree || (tw.WasNormal && (!tw.FrameIsLeftover || IsQuasiMaximized(tw)))) return own;
         return remembered is { } free ? free with { OldMonitorName = own.OldMonitorName } : own;
     }
@@ -2909,7 +3048,7 @@ internal sealed class WindowTracker : IDisposable
         }
         foreach (var s in stored.FreeSizes)
         {
-            if (s is not { IsValid: true }) continue;
+            if (s is not { IsValid: true } || NearlyFills(s.Frame.ToRectangle(), s.WorkArea.ToRectangle())) continue;
             AddFree(stored.Identity, new FreeEntry(s.Kind, new MonitorChange(stored.MonitorName, s.WorkArea.ToRectangle(),
                 s.Frame.ToRectangle(), s.Scale, s.Aspect, s.WholeWide), s.AtUtc));
         }
@@ -2920,15 +3059,23 @@ internal sealed class WindowTracker : IDisposable
         new(target.DisplayName, target.WorkArea, DefaultFreeFrame(target.WorkArea), target.Scale);
 
     /// <summary>
-    /// Füllt diese Größe den Arbeitsbereich praktisch aus, ohne maximiert oder angedockt zu sein (je mindestens 85 % und in
-    /// einer Richtung mindestens 95 %)? So gehen Programme auf, die maximiert oder angedockt geschlossen wurden.
+    /// Füllt diese Größe den Arbeitsbereich praktisch aus, ohne maximiert oder angedockt zu sein (je mindestens 85 %)? So gehen
+    /// Programme auf, die maximiert oder angedockt geschlossen wurden. Dialoge ohne Maximieren-Schaltfläche dürfen groß sein –
+    /// sie zählen erst, wenn sie eine Richtung ganz ausfüllen (95 %).
     /// </summary>
-    internal static bool IsQuasiMaximized(Size size, Rectangle work) =>
-        NearlyFills(new Rectangle(Point.Empty, size), work) && (size.Width >= work.Width * 0.95 || size.Height >= work.Height * 0.95);
+    internal static bool IsQuasiMaximized(Size size, Rectangle work, bool canMaximize = true) =>
+        NearlyFills(new Rectangle(Point.Empty, size), work) &&
+        (canMaximize || size.Width >= work.Width * 0.95 || size.Height >= work.Height * 0.95);
 
     /// <summary>Letzter normaler Rahmen des Fensters bildschirmfüllend – und nicht vom Benutzer so gezogen?</summary>
     internal static bool IsQuasiMaximized(TrackedWindow tw) =>
-        tw.HasNormalFrame && !tw.FrameIsFree && tw.UserSize != tw.Frame.Size && IsQuasiMaximized(tw.Frame.Size, tw.WorkArea);
+        tw.HasNormalFrame && !tw.FrameIsFree && tw.UserSize != tw.Frame.Size &&
+        IsQuasiMaximized(tw.Frame.Size, tw.WorkArea, tw.CanMaximize);
+
+    /// <summary>Feste Regel für das Programm auf diesem Monitor (oder ohne Regel nichts verändern): Die Regel bestimmt die Größe.</summary>
+    private bool HasFixedSize(WindowSnapshot snap, MonitorDescriptor target) =>
+        _settings.Mode == ResizeMode.FixedRules &&
+        (!_settings.PercentFallbackWithoutRule || RuleMatcher.Find(_settings.Rules, snap.ProcessName, target) != null);
 
     /// <summary>
     /// Fenster, das seinen Bildschirm bzw. Bereich ausfüllte, ohne angedockt zu sein, auf einen anderen: Es füllt auch diesen
@@ -2937,11 +3084,7 @@ internal sealed class WindowTracker : IDisposable
     /// </summary>
     private bool FillTarget(IntPtr hwnd, WindowSnapshot snap, TrackedWindow tw, MonitorDescriptor target, string context)
     {
-        if (_settings.Mode == ResizeMode.FixedRules &&
-            (!_settings.PercentFallbackWithoutRule || RuleMatcher.Find(_settings.Rules, snap.ProcessName, target) != null))
-        {
-            return false;
-        }
+        if (HasFixedSize(snap, target)) return false;
         if (target.IsPart)
         {
             DockInto(hwnd, snap, tw, target, DockZone.Full, context);
@@ -2981,7 +3124,7 @@ internal sealed class WindowTracker : IDisposable
     /// gesetzt: Das Fenster bekommt die letzte freie Größe, umgerechnet auf den Bereich unter seiner Mitte, sonst eine übliche
     /// Fenstergröße. Rückgabe: erledigt.
     /// </summary>
-    private bool RestoreFreeSize(WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, MonitorChange? free)
+    private bool RestoreFreeSize(WindowSnapshot snap, MonitorDescriptor physical, TrackedWindow tw, MonitorChange? free, string context)
     {
         var f = snap.FrameRect;
         var target = MonitorSplit.AreaFor(physical, free?.WholeWide ?? false,
@@ -2989,9 +3132,10 @@ internal sealed class WindowTracker : IDisposable
         Rectangle frame;
         string how;
         double? aspect = null;
-        if (free is { } previous && TargetFrame(snap, previous, target, keepPosition: false) is (Rectangle t, string h, var a))
+        MonitorChange? wanted = null;
+        if (free is { } previous && TargetFrame(snap, previous, target, keepPosition: false) is (Rectangle t, string h, var a, var w))
         {
-            (frame, how, aspect) = (t, h + ", letzte freie Größe", a);
+            (frame, how, aspect, wanted) = (t, h + ", letzte freie Größe", a, w);
         }
         else
         {
@@ -2999,7 +3143,7 @@ internal sealed class WindowTracker : IDisposable
             how = "übliche Fenstergröße 16:10 (keine freie Größe gemerkt)";
         }
         if (IsNear(frame, f)) return false;
-        Apply(snap, frame, $"aus dem Vollbild geholt auf {target.DisplayName}", how, target, tw, aspect, free is { IsFree: true });
+        Apply(snap, frame, $"{context} auf {target.DisplayName}", how, target, tw, aspect, free is { IsFree: true }, wanted);
         return true;
     }
 
@@ -3031,9 +3175,9 @@ internal sealed class WindowTracker : IDisposable
             ? new Point(cursor.X, cursor.Y)
             : new Point(snap.FrameRect.Left + snap.FrameRect.Width / 2, snap.FrameRect.Top + snap.FrameRect.Height / 2);
         var target = MonitorSplit.AreaFor(physical, free.WholeWide, point, SplitFor(physical));
-        if (TargetFrame(snap, free, target, keepPosition: true) is not (Rectangle frame, string how, var aspect)) return false;
+        if (TargetFrame(snap, free, target, keepPosition: true) is not (Rectangle frame, string how, var aspect, var wanted)) return false;
         frame = DropFrame(snap.FrameRect, frame.Size, hasCursor ? new Point(cursor.X, cursor.Y) : null, target.Whole.WorkArea);
-        Apply(snap, frame, $"Tab herausgezogen auf {target.DisplayName}", how, target, tw, aspect, free.IsFree);
+        Apply(snap, frame, $"Tab herausgezogen auf {target.DisplayName}", how, target, tw, aspect, free.IsFree, wanted);
         return true;
     }
 

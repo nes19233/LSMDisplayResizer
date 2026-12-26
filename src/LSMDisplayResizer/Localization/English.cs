@@ -332,8 +332,8 @@ internal static class English
             "“Percentage” transfers size and position relative to the work area, “Fixed rules” uses the target size per program and monitor.",
         ["Prozentual: Größe und Position relativ zum Arbeitsbereich (ohne Taskleiste) übertragen – z. B. 60 % Breite auf Monitor A → 60 % Breite auf Monitor B."] =
             "Percentage: transfer size and position relative to the work area (without taskbar) – e.g. 60 % width on monitor A → 60 % width on monitor B.",
-        ["Die Breite behält ihren Anteil an der Bildschirmbreite, die Höhe folgt der Form des Fensters. Reicht die Höhe des Bildschirms nicht, wird nur die Höhe gekürzt – beim nächsten Wechsel bekommt das Fenster seine ursprüngliche Form zurück. „Höhe mitskalieren“ gilt nur, wenn das ausgeschaltet ist."] =
-            "The width keeps its share of the screen width, the height follows the window's shape. If the screen is not tall enough, only the height is reduced – on the next change the window gets its original shape back. “Scale height” only applies when this is turned off.",
+        ["Die Breite behält ihren Anteil an der Bildschirmbreite, die Höhe folgt der Form des Fensters. Reicht der Platz dafür nicht, wird das Fenster mit gleicher Form kleiner – zurück auf dem größeren Bildschirm bekommt es seine alte Größe wieder. „Höhe mitskalieren“ gilt nur, wenn das ausgeschaltet ist."] =
+            "The width keeps its share of the screen width, the height follows the window's shape. If there is not enough room, the window gets smaller while keeping its shape – back on the larger screen it gets its old size again. “Scale height” only applies when this is turned off.",
         ["Höhe mitskalieren"] = "Scale height",
         ["Beim erneuten Andocken kommt jedes Fenster auf den Monitor zurück, auf dem es in dieser Konstellation zuletzt war."] =
             "When docking again, every window returns to the monitor it was last on in this configuration.",

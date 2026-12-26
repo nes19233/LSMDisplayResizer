@@ -16,7 +16,8 @@ public class FreeSizeTests
     [InlineData(1906, 1025, 1920, 1032, true)]   // Outlook an der Station: füllt den Monitor, ohne maximiert zu sein
     [InlineData(2859, 1538, 2880, 1716, true)]   // dto. auf dem Laptop: 99 % breit, 90 % hoch
     [InlineData(1920, 1552, 1920, 1552, true)]   // ganzer Bereich des Dell
-    [InlineData(1700, 1400, 1920, 1552, false)]  // groß, aber mit Rand: ein freies Fenster
+    [InlineData(1700, 1400, 1920, 1552, true)]   // 89 % × 90 %: nicht deutlich frei
+    [InlineData(1644, 823, 1920, 1032, false)]   // VS Code, 86 % × 80 %: oben und unten deutlich Rand
     [InlineData(1920, 1000, 1920, 1552, false)]  // volle Breite, nicht die Höhe
     [InlineData(1099, 797, 1920, 1552, false)]
     public void QuasiMaximized(int w, int h, int workW, int workH, bool expected) =>
@@ -155,10 +156,11 @@ public class FreeSizeTests
     public void SizeDrawnByUser_IsFree_UnlessItFillsTheScreen()
     {
         var tw = Window();
-        tw.Record(Right, new Rectangle(1950, 40, 1700, 1400), free: true); // 89 % × 90 %, von Hand gezogen
-        Assert.Equal(1700, tw.Free!.Value.OldFrame.Width);
+        tw.Record(Right, new Rectangle(1950, 40, 1600, 1200), free: true); // 83 % × 77 %, von Hand gezogen
+        Assert.Equal(1600, tw.Free!.Value.OldFrame.Width);
+        tw.Record(Right, new Rectangle(1950, 40, 1700, 1400), free: true); // 89 % × 90 %: nicht mehr deutlich frei
         tw.Record(Right, new Rectangle(1920, 0, 1915, 1545), free: true);  // ganz aufgezogen
-        Assert.Equal(1700, tw.Free!.Value.OldFrame.Width);
+        Assert.Equal(1600, tw.Free!.Value.OldFrame.Width);
     }
 
     [Fact]

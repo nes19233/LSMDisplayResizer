@@ -21,7 +21,7 @@ oft zu groß oder zu klein und muss jedes Mal von Hand neu aufgezogen werden. LS
 
 | Modus | Verhalten |
 |---|---|
-| **Prozentual** (Standard) | Größe und Position werden relativ zum Arbeitsbereich (Bildschirm ohne Taskleiste) übertragen. Standardmäßig behält das Fenster sein **Seitenverhältnis**: Die Breite behält ihren Anteil an der Bildschirmbreite (60 % auf Monitor A → 60 % auf Monitor B), die Höhe folgt der Form des Fensters. Ist der neue Bildschirm dafür nicht hoch genug, wird nur die Höhe gekürzt; beim nächsten Wechsel bekommt das Fenster seine ursprüngliche Form zurück (solange du die Größe nicht selbst änderst). Hin und zurück ergibt wieder die Ausgangsgröße. Ohne diese Option: Breite wie oben, die Höhe gedämpft (einstellbar, Standard 67 %: etwa zwei Drittel der Änderung; unterschiedliche Skalierung wird berücksichtigt). |
+| **Prozentual** (Standard) | Größe und Position werden relativ zum Arbeitsbereich (Bildschirm ohne Taskleiste) übertragen. Standardmäßig behält das Fenster sein **Seitenverhältnis**: Die Breite behält ihren Anteil an der Bildschirmbreite (60 % auf Monitor A → 60 % auf Monitor B), die Höhe folgt der Form des Fensters. Ist der neue Bildschirm dafür nicht hoch genug, wird das Fenster mit gleicher Form kleiner; zurück auf dem größeren bekommt es seine alte Größe wieder (solange du sie nicht selbst änderst). Hin und zurück ergibt wieder die Ausgangsgröße. Ohne diese Option: Breite wie oben, die Höhe gedämpft (einstellbar, Standard 67 %: etwa zwei Drittel der Änderung; unterschiedliche Skalierung wird berücksichtigt). |
 | **Feste Regeln** | Pro Programm (Prozessname) und Monitor wird eine Zielgröße festgelegt, wahlweise in Prozent des Arbeitsbereichs oder in Pixeln. Optional werden Fenster ohne Regel prozentual angepasst. |
 
 Außerdem:
@@ -71,9 +71,15 @@ Außerdem:
   schimmern nur die feinen, halb durchsichtigen Fensterränder. Liegt ein Fenster ein paar Pixel daneben (Chrome z. B.
   wächst nach dem Andocken gern um 2–5 Pixel und ragt dann über die Mitte), rückt die App es sofort wieder gerade –
   spätestens, wenn man es nach vorn holt. Das gilt auch für Programme, die mit ihrer angedockten Größe wieder aufgehen
-  (bis 16 Pixel), und für offene Fenster beim Start der App. Nicht korrigiert wird eine selbst am Rand gezogene Größe.
+  und für offene Fenster beim Start der App.
   Verändert ein Programm sich jedes Mal gleich wieder, gibt die App nach drei Versuchen für fünf Minuten auf; lässt es
   die genaue Größe gar nicht zu (Mindestgröße), bleibt es am äußeren Bildschirmrand bündig.
+- **Frei ist ein Fenster nur, wenn es deutlich von den Rändern entfernt liegt.** Füllt es mindestens 85 % der Breite und
+  85 % der Höhe seines Bildschirms bzw. Bereichs, behandelt die App es wie ein maximiertes: Auf einem geteilten Monitor
+  dockt sie es genau in seinen Bereich an, sonst maximiert sie es. Das gilt auch für selbst am Rand gezogene Größen; nur ein
+  bewusst über den Bereich hinaus gezogenes Fenster bleibt so breit. Umgekehrt wird ein freies Fenster beim Wechsel auf
+  einen kleineren Monitor so weit verkleinert (mit gleicher Form), dass es dort deutlich frei steht – zurück auf dem
+  größeren bekommt es seine alte Größe wieder. Dialoge ohne Maximieren-Schaltfläche werden nie vergrößert.
 - Windows' eigenes Andocken lässt sich nicht aus einem Programm heraus auslösen, dafür gibt es keine Schnittstelle. Bliebe
   nur, Maus oder Tastatur nachzuahmen: Das nähme dem Benutzer den Mauszeiger weg, träfe nur das Fenster im Vordergrund, und
   Tastendrücke könnten beim Tippen im falschen Fenster landen. Deshalb setzt die App die Fenster selbst in den Bereich.

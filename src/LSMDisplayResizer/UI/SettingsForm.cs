@@ -132,8 +132,8 @@ internal sealed class SettingsForm : Form
         _chkKeepAspect = Ui.Toggle();
         _aspectRow = modeCard.AddRow("Seitenverhältnis der Fenster beibehalten",
             "Die Breite behält ihren Anteil an der Bildschirmbreite, die Höhe folgt der Form des Fensters. " +
-            "Reicht die Höhe des Bildschirms nicht, wird nur die Höhe gekürzt – beim nächsten Wechsel bekommt " +
-            "das Fenster seine ursprüngliche Form zurück. „Höhe mitskalieren“ gilt nur, wenn das ausgeschaltet ist.", _chkKeepAspect);
+            "Reicht der Platz dafür nicht, wird das Fenster mit gleicher Form kleiner – zurück auf dem größeren " +
+            "Bildschirm bekommt es seine alte Größe wieder. „Höhe mitskalieren“ gilt nur, wenn das ausgeschaltet ist.", _chkKeepAspect);
         _numHeightScaling = Number(0, 100);
         _heightRow = modeCard.AddRow("Höhe mitskalieren",
             "100 % = Höhe wächst/schrumpft voll mit dem Arbeitsbereich, 0 % = sichtbare Höhe bleibt gleich. " +
